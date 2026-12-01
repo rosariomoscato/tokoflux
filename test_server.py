@@ -134,6 +134,45 @@ class BenchmarkTests(unittest.TestCase):
                 self.assertNotIn(key, run)
         self.assertEqual(server.JOB["status"], "complete")
 
+    def _run_capturing_preload(self, mode):
+        """Run one benchmark and return the preload/unload /api/generate call."""
+        final = self.final_packet
+        self.generate_calls = []
+        server.save = lambda run, session, position: self.saved.append((run, session, position))
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            self.sandbox_calls.append(code) or {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            if path == "/api/generate":
+                self.generate_calls.append(data)
+            if path == "/api/ps":
+                return {"models": [
+                    {"name": "m1", "size": 100, "size_vram": 100, "context_length": 8192},
+                ]}
+            return {}
+
+        class Response:
+            def __enter__(self):
+                return iter([json.dumps({"response": "x"}).encode(),
+                             json.dumps(final).encode()])
+            def __exit__(self, *exc):
+                return False
+
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: Response()
+        server.benchmark(["m1"], mode, "sess", 8192, repeats=1)
+        return self.generate_calls[0]
+
+    def test_warm_preload_does_not_generate(self):
+        # The warm preload must load the model, not run a hidden full generation.
+        preload = self._run_capturing_preload("warm")
+        self.assertEqual(preload["options"]["num_predict"], 0)
+
+    def test_cold_preload_does_not_generate(self):
+        # The cold preload must load then unload, not generate 2048 tokens.
+        preload = self._run_capturing_preload("cold")
+        self.assertEqual(preload["options"]["num_predict"], 0)
+
 
 class ValidatePromptTests(unittest.TestCase):
     def test_accepts_a_normal_prompt(self):

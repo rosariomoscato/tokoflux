@@ -268,10 +268,12 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
             with LOCK:
                 JOB.update(model=model)
             request = {"model": model, "options": options, "stream": False}
-            if mode == "cold":
-                ollama_json("/api/generate", {**request, "keep_alive": 0}, 120)
-            else:
-                ollama_json("/api/generate", {**request, "keep_alive": "5m"}, 120)
+            # Load (warm) or load-then-unload (cold) the model without generating:
+            # num_predict 0 loads the weights and returns immediately instead of
+            # running a hidden 2048-token completion before the timed run.
+            load_request = {**request, "options": {**options, "num_predict": 0}}
+            ollama_json("/api/generate", {**load_request,
+                                          "keep_alive": 0 if mode == "cold" else "5m"}, 120)
             for _ in range(repeats):
                 start, first, final = perf_counter(), None, None
                 parts = []
