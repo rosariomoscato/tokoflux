@@ -272,6 +272,10 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                 ollama_json("/api/generate", {**request, "keep_alive": 0}, 120)
             else:
                 ollama_json("/api/generate", {**request, "keep_alive": "5m"}, 120)
+            # Bound up front so a failure inside the loop (before the first
+            # successful iteration assigns them) doesn't raise
+            # UnboundLocalError in the handler below while saving the error.
+            first, elapsed = None, None
             for _ in range(repeats):
                 start, first, final = perf_counter(), None, None
                 parts = []
@@ -290,11 +294,15 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                             break
                 if final is None:
                     raise ValueError("Incomplete Ollama response")
+                # `total` measures only the model's response: it is captured
+                # the moment streaming ends (the `done` packet), before the
+                # correctness sandbox runs (up to SANDBOX_TIMEOUT), so the
+                # sandbox time is excluded from the speed metric (#13).
+                elapsed = round(perf_counter() - start, 3)
                 # Correctness applies only to the built-in coding prompt (custom
                 # prompts are speed-only). The generated text is executed in a
                 # sandbox; only the pass/total result is persisted, never the text.
                 quality = run_tests_sandboxed("".join(parts)) if prompt == DEFAULT_PROMPT else None
-                elapsed = round(perf_counter() - start, 3)
                 try:
                     active = next((item for item in ollama_json("/api/ps")["models"]
                                    if item["name"] == model), {})
