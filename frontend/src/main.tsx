@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code2, Copy, Cpu, FlaskConical, Gauge, HelpCircle, History, Languages, Monitor, Play, Power, Radio, RotateCcw, Timer, Trash2, Trophy, X, Zap } from "lucide-react";
+import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code2, Copy, Cpu, FlaskConical, Gauge, HelpCircle, History, Languages, Monitor, Play, Power, Radio, RotateCcw, Timer, Trash2, TriangleAlert, Trophy, X, Zap } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "./button";
 import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, type Correctness, type QualityError } from "./correctness";
@@ -31,7 +31,7 @@ const strings = {
     history: "Storico", empty: "Esegui la prima prova per vedere i risultati.", trend: "Andamento generazione",
     comparison: "Confronto", date: "Data", model: "Modello", load: "Caricamento", cached: "Token del prompt in cache",
     tokens: "token", units: "tok/s", failed: "Impossibile leggere i dati del Monitor.",
-    limit: "Limite di generazione raggiunto", noModels: "Nessun modello disponibile",
+    limit: "Limite di generazione raggiunto", limitShort: "Limite raggiunto", noModels: "Nessun modello disponibile",
     spread: "min–max", repeats: "{n} ripetizioni",
     help: "Guida", helpTitle: "Guida", close: "Chiudi",
     howToStart: "Come iniziare",
@@ -98,7 +98,7 @@ const strings = {
     history: "History", empty: "Run a benchmark to see results here.", trend: "Generation trend",
     comparison: "Comparison", date: "Date", model: "Model", load: "Load time", cached: "Cached prompt tokens",
     tokens: "tokens", units: "tok/s", failed: "Could not read monitor data.",
-    limit: "Generation limit reached", noModels: "No model available",
+    limit: "Generation limit reached", limitShort: "Limit reached", noModels: "No model available",
     spread: "min–max", repeats: "{n} runs",
     help: "Help", helpTitle: "Help", close: "Close",
     howToStart: "Getting started",
@@ -503,7 +503,10 @@ function App() {
             <div className="lead"><div>{t.decode}</div><strong>{format(selectedSummary.decode)}</strong><span>{t.units}</span>
               {decodeSpread && <em className="spread" title={t.spread}>{format(decodeSpread[0])}–{format(decodeSpread[1])} {t.units}</em>}
             </div>
-            {selectedQuality && <div className="quality-line"><CorrectnessBadge value={selectedQuality} texts={t} /></div>}
+            {(selectedQuality || selectedSummary.stop === "length") && <div className="quality-line">
+              {selectedQuality && <CorrectnessBadge value={selectedQuality} texts={t} />}
+              {selectedSummary.stop === "length" && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}
+            </div>}
             {chart.length > 1 ? <div className="plot" role="img" aria-label={t.trend}>
               <ResponsiveContainer width="100%" height="100%"><AreaChart data={chart} margin={{ top: 8, right: 4, left: 4, bottom: 1 }}>
                 <defs><linearGradient id="signal" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--plot)" stopOpacity={0.37} /><stop offset="100%" stopColor="var(--plot)" stopOpacity={0.02} /></linearGradient></defs>
@@ -627,7 +630,7 @@ function App() {
             const quality = correctnessOfQuality(r.quality);
             return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
               <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
-              <td>{quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>}</td></tr>;
+              <td><span className="cell-quality">{quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>}{r.stop === "length" && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}</span></td></tr>;
           })}</tbody>
         </table></div> : <p>{t.empty}</p>}
       </section>
