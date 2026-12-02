@@ -285,6 +285,8 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
             load_request = {**request, "options": {**options, "num_predict": 0}}
             ollama_json("/api/generate", {**load_request,
                                           "keep_alive": 0 if mode == "cold" else "5m"}, 120)
+            runs = []
+            generated = ""
             for _ in range(repeats):
                 start, first, final = perf_counter(), None, None
                 parts = []
@@ -308,11 +310,8 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                 # correctness sandbox runs (up to SANDBOX_TIMEOUT), so sandbox
                 # time is excluded from the speed metric (#13).
                 elapsed = round(perf_counter() - start, 3)
-                # Correctness applies only to the built-in coding prompt (custom
-                # prompts are speed-only). The generated text is executed in a child
-                # process with limited isolation (not a security sandbox); only the
-                # pass/total result is persisted, never the text.
-                quality = run_tests_sandboxed("".join(parts)) if prompt == DEFAULT_PROMPT else None
+                if not generated:
+                    generated = "".join(parts)
                 try:
                     active = next((item for item in ollama_json("/api/ps")["models"]
                                    if item["name"] == model), {})
@@ -323,7 +322,7 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                 cached = final.get("prompt_eval_cached_count")
                 # Ollama versions exposing a separate cache counter report newly evaluated
                 # tokens in prompt_eval_count. Legacy versions expose only that count.
-                save({
+                runs.append({
                     "date": datetime.now(timezone.utc).isoformat(), "model": model,
                     "mode": mode, "first": first, "total": elapsed,
                     "load": round(final["load_duration"] / 1e9, 3) if "load_duration" in final else None,
@@ -332,8 +331,18 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                     "cached": cached, "gpu": round(100 * vram / size) if size and vram is not None else None,
                     "context": active.get("context_length"), "tokens": final.get("eval_count"),
                     "stop": final.get("done_reason"),
-                    "quality": quality,
-                }, session, position)
+                })
+            # Correctness applies only to the built-in coding prompt (custom prompts
+            # are speed-only). The generated text is effectively identical across
+            # repeats (temperature 0, same prompt and context), so it is checked once
+            # per model (#18) and the same result is recorded on every repeat's run.
+            # The generated text is executed in a child process with limited isolation
+            # (not a security sandbox); only the pass/total result is persisted, never
+            # the text.
+            quality = run_tests_sandboxed(generated) if prompt == DEFAULT_PROMPT else None
+            for run in runs:
+                run["quality"] = quality
+                save(run, session, position)
                 position += 1
         with LOCK:
             JOB.update(status="complete", model=None)
