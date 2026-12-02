@@ -495,5 +495,62 @@ class CorrectnessPersistenceTests(unittest.TestCase):
             self.assertNotIn(key, run)
 
 
+class TotalExcludesSandboxTests(unittest.TestCase):
+    """#13: `total` must measure only generation time, not the sandbox run."""
+
+    def setUp(self):
+        self._save = server.save
+        self._sandbox = server.run_tests_sandboxed
+        self._perf = server.perf_counter
+        self._ollama_json = server.ollama_json
+        self._upstream = server.upstream
+        server.JOB.update(status="idle", model=None, error=None)
+        self.saved = []
+
+    def tearDown(self):
+        server.save = self._save
+        server.run_tests_sandboxed = self._sandbox
+        server.perf_counter = self._perf
+        server.ollama_json = self._ollama_json
+        server.upstream = self._upstream
+        server.JOB.update(status="idle", model=None, error=None)
+
+    def test_total_excludes_sandbox_duration(self):
+        # Deterministic clock: it only advances while the sandbox runs, so any
+        # time `total` picks up beyond generation is sandbox time.
+        clock = {"t": 0.0}
+        sandbox_time = 5.0
+        server.perf_counter = lambda: clock["t"]
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            clock.update(t=clock["t"] + sandbox_time)
+            or {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+        server.save = lambda run, session, position: self.saved.append(run)
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            return {"models": []} if path == "/api/ps" else {}
+
+        class Response:
+            def __enter__(self):
+                return iter([json.dumps({"response": "x"}).encode(),
+                             json.dumps({"done": True, "done_reason": "stop",
+                                         "eval_count": 10, "eval_duration": 1_000_000_000,
+                                         "prompt_eval_count": 1,
+                                         "prompt_eval_duration": 1_000_000_000}).encode()])
+            def __exit__(self, *exc):
+                return False
+
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: Response()
+
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1, prompt=server.DEFAULT_PROMPT)
+
+        self.assertEqual(len(self.saved), 1)
+        total = self.saved[0]["total"]
+        self.assertLess(
+            total, sandbox_time,
+            f"total={total} includes the sandbox duration (issue #13): "
+            "elapsed must be captured before run_tests_sandboxed")
+
+
 if __name__ == "__main__":
     unittest.main()
