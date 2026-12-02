@@ -39,7 +39,9 @@ const strings = {
     warmColdText: "«A caldo» precarica il modello prima di avviare il cronometro: misuri la generazione con il modello già in memoria (Ollama può riusare i token in cache). «A freddo» scarica il modello dalla memoria prima della prova: il tempo include il caricamento dal disco, anche se la cache del sistema operativo può conservare dati dell’SSD.",
     whatPrompt: "Cosa chiede il prompt",
     whatPromptText: "Il prompt chiede a ogni modello di scrivere una funzione Python che unisce intervalli chiusi sovrapposti senza modificare l’input, con quattro casi di test unittest (input vuoto, intervalli non ordinati, estremi che si toccano, intervalli separati). Il testo resta in inglese.",
-    testsNote: "I test generati vengono eseguiti in una sandbox isolata: Tokoflux verifica la correttezza oltre alla velocità. Viene salvato solo il risultato, mai il testo generato.",
+    testsNote: "I test generati vengono eseguiti sul tuo computer: Tokoflux verifica la correttezza oltre alla velocità. Viene salvato solo il risultato, mai il testo generato.",
+    isolationTitle: "Limiti della verifica di correttezza",
+    isolationWarning: "La verifica di correttezza non è una vera sandbox di sicurezza. Il codice generato dal modello viene eseguito sul tuo computer con i tuoi privilegi: può leggere o scrivere i file a cui hai accesso, aprire connessioni di rete o avviare altri processi. Tokoflux applica solo un timeout, un ambiente minimale, una cartella temporanea e la modalità -I di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.",
     readMetrics: "Come leggere le metriche",
     readMetricsList: [
       "Velocità di generazione (tok/s): token prodotti al secondo.",
@@ -103,7 +105,9 @@ const strings = {
     warmColdText: "Warm preloads the model before timing: you measure generation with the model already in memory (Ollama may reuse cached tokens). Cold unloads the model from memory first: the time includes loading from disk, though the OS cache may still keep SSD data.",
     whatPrompt: "What the prompt asks",
     whatPromptText: "The prompt asks each model to write a Python function that merges closed overlapping intervals without mutating its input, with four unittest cases (empty input, unsorted intervals, touching endpoints, separate intervals). The text stays in English.",
-    testsNote: "Generated tests are executed in an isolated sandbox: Tokoflux checks correctness alongside speed. Only the result is stored, never the generated text.",
+    testsNote: "Generated tests are executed on your computer: Tokoflux checks correctness alongside speed. Only the result is stored, never the generated text.",
+    isolationTitle: "Correctness check limits",
+    isolationWarning: "The correctness check is not a real security sandbox. Model-generated code runs on your computer with your privileges: it can read or write the files you can access, open network connections or start other processes. Tokoflux only applies a timeout, a minimal environment, a temp working directory and Python's -I mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.",
     readMetrics: "How to read the metrics",
     readMetricsList: [
       "Generation speed (tok/s): tokens produced per second.",
@@ -653,6 +657,7 @@ function App() {
         <section><h3>{t.howToStart}</h3><p>{t.howToStartText}</p></section>
         <section><h3>{t.warmCold}</h3><p>{t.warmColdText}</p></section>
         <section><h3>{t.whatPrompt}</h3><p>{t.whatPromptText}</p><p className="note">{t.testsNote}</p></section>
+        <section><h3>{t.isolationTitle}</h3><p className="note">{t.isolationWarning}</p></section>
         <section><h3>{t.readMetrics}</h3><ul>{t.readMetricsList.map(item => <li key={item}>{item}</li>)}</ul></section>
         <section><h3>{t.rocmTitle}</h3><ul>{t.rocmList.map(item => <li key={item}>{item}</li>)}</ul></section>
         <section><h3>{t.exactPrompt}</h3><p className="prompt-note">{t.promptLangNote}</p><pre>{defaultPrompt || "…"}</pre>

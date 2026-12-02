@@ -34,10 +34,13 @@ ALLOWED_CONTEXTS = (2048, 4096, 8192, 16384, 32768)
 OPENER = build_opener(ProxyHandler({}))
 LOCK = Lock()
 SANDBOX_TIMEOUT = 10.0
-# Runs the generated code's unittest cases in a child `python -I` (isolated mode),
-# with a minimal environment, no filesystem writes for the code (it arrives on stdin)
-# and any accidental writes confined to a disposable temp directory. It prints one
-# JSON line to the real stdout; the runner parses it back in the parent.
+# Runs the generated code's unittest cases in a child `python -I` process with a
+# timeout, a minimal environment and a disposable temp working directory. This is
+# NOT a security sandbox: `-I` only ignores PYTHONPATH and user site-packages, so
+# the generated code is exec'd with the user's own privileges and can read or write
+# files, open sockets or spawn processes. The generated text arrives on stdin, is
+# never written to disk by Tokoflux, and only counts or a short status leave the child.
+# The child prints one JSON line to the real stdout; the runner parses it in the parent.
 HARNESS = '''
 import io
 import json
@@ -191,8 +194,9 @@ def rate(tokens, ns):
 
 
 def _sandbox_env():
-    """A minimal environment for the sandboxed subprocess: only what Windows needs
-    to start a fresh Python, with no user credentials or site configuration."""
+    """A minimal environment for the correctness child process: only what Windows
+    needs to start a fresh Python, without inheriting user environment variables.
+    It reduces configuration leakage but is not a security boundary."""
     env = {}
     for key in ("SystemRoot", "SYSTEMROOT", "WINDIR", "windir"):
         if key in os.environ:
@@ -203,13 +207,20 @@ def _sandbox_env():
 
 
 def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
-    """Execute the generated code's unittest cases in an isolated subprocess and
+    """Execute the generated code's unittest cases in a child Python process and
     return a correctness result. Never raises; failures map to `quality_error`.
+
+    The child runs ``python -I`` (isolated mode) with a timeout, a minimal
+    environment and a disposable temp working directory. This is a correctness
+    check, not a security sandbox: ``-I`` only ignores ``PYTHONPATH`` and user
+    site-packages, so the generated code runs with the user's own privileges and
+    can read or write files, open sockets or spawn processes. The generated text
+    is passed on stdin, is never written to disk by Tokoflux, and only pass/total
+    counts or a short status code are returned.
 
     Returns ``{"correct", "passed", "total", "quality_error"}`` where ``correct``
     is True only when all discovered tests pass, and ``quality_error`` is one of
     ``"timeout"``, ``"syntax"``, ``"no_tests"``, ``"exec"`` (or None on success).
-    The generated text is passed on stdin and is never written to disk.
     """
     if not isinstance(code, str) or not code.strip():
         return {"correct": None, "passed": None, "total": None, "quality_error": "no_tests"}
@@ -293,8 +304,9 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                 if final is None:
                     raise ValueError("Incomplete Ollama response")
                 # Correctness applies only to the built-in coding prompt (custom
-                # prompts are speed-only). The generated text is executed in a
-                # sandbox; only the pass/total result is persisted, never the text.
+                # prompts are speed-only). The generated text is executed in a child
+                # process with limited isolation (not a security sandbox); only the
+                # pass/total result is persisted, never the text.
                 quality = run_tests_sandboxed("".join(parts)) if prompt == DEFAULT_PROMPT else None
                 elapsed = round(perf_counter() - start, 3)
                 try:
