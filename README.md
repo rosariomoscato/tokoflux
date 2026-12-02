@@ -60,7 +60,7 @@ The correctness check **is not a security sandbox**. Model-generated code runs o
 
 ## Novità 0.2.0 / What’s new in 0.2.0
 
-- Asse della **qualità**: Tokoflux ora esegue il codice e i casi `unittest` generati dal modello in un processo separato con isolamento limitato e mostra la correttezza accanto alla velocità. In **Ultima prova** e nel **Confronto** compare un badge (es. ✓ 4/4), e la correttezza contribuisce al calcolo del vincitore.
+- Asse della **qualità**: Tokoflux ora esegue il codice e i casi `unittest` generati dal modello in un processo separato con isolamento limitato e mostra la correttezza accanto alla velocità. In **Ultima prova**, nel **Confronto** e nello **Storico** compare un badge (es. ✓ 4/4), e la correttezza contribuisce al calcolo del vincitore.
 - Il processo di verifica usa `python -I` (modalità isolata) con timeout di 10 s, ambiente minimale e cartella temporanea; il testo generato non viene mai scritto su disco né conservato: si salva solo l’esito (passati/totali, esito corretto/errato/errore). Non è una sandbox di sicurezza: vedi [Limiti della verifica di correttezza](#limiti-della-verifica-di-correttezza--correctness-check-limits).
 - Le risposte non eseguibili (errore di sintassi, timeout, testo non-codice) sono distinte dai test falliti e non interrompono mai il benchmark.
 - Ogni prova ripete la misura **più volte per modello** (3 ripetizioni di default, al massimo 5) e mostra la **mediana** con l’intervallo **min–max**, più affidabile di un singolo campione. / Each run repeats the measurement **several times per model** (3 repeats by default, max 5) and shows the **median** with the **min–max** spread, more reliable than a single sample.
