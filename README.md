@@ -44,9 +44,9 @@ To set Tokoflux up from GitHub in one command (first install or recovery, e.g. a
 
 ## Limiti della verifica di correttezza / Correctness check limits
 
-La verifica di correttezza **non è una sandbox di sicurezza**. Il codice generato dai modelli viene eseguito sul tuo computer con i tuoi privilegi: può leggere o scrivere i file a cui hai accesso, aprire connessioni di rete o avviare altri processi. Tokoflux applica solo un timeout di 10 s, un ambiente minimale, una cartella temporanea e la modalità `-I` di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.
+La verifica di correttezza **non è una sandbox di sicurezza**. Il codice generato dai modelli viene eseguito sul tuo computer con i tuoi privilegi: può ancora leggere o scrivere i file a cui hai accesso e aprire connessioni di rete, ma non può più avviare altri processi (su Windows la verifica gira in un Job Object che vieta al codice di creare processi figlio e termina quelli già avviati quando la prova finisce). Tokoflux applica solo un timeout di 10 s, un ambiente minimale, una cartella temporanea e la modalità `-I` di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.
 
-The correctness check **is not a security sandbox**. Model-generated code runs on your computer with your privileges: it can read or write files you can access, open network connections or start other processes. Tokoflux only applies a 10 s timeout, a minimal environment, a temp working directory and Python's `-I` mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.
+The correctness check **is not a security sandbox**. Model-generated code runs on your computer with your privileges: it can still read or write files you can access and open network connections, but it can no longer start other processes (on Windows the check runs in a Job Object that forbids the code from spawning child processes and kills any it started when the run ends). Tokoflux only applies a 10 s timeout, a minimal environment, a temp working directory and Python's `-I` mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.
 
 ## Novità 0.1.1 / What’s new in 0.1.1
 
