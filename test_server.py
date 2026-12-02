@@ -552,5 +552,77 @@ class TotalExcludesSandboxTests(unittest.TestCase):
             "elapsed must be captured before run_tests_sandboxed")
 
 
+class SandboxOncePerModelTests(unittest.TestCase):
+    """#18: `run_tests_sandboxed` runs once per model, not once per repeat."""
+
+    def setUp(self):
+        self._save = server.save
+        self._sandbox = server.run_tests_sandboxed
+        self._ollama_json = server.ollama_json
+        self._upstream = server.upstream
+        server.JOB.update(status="idle", model=None, error=None)
+        self.saved = []
+        self.sandbox_calls = []
+
+    def tearDown(self):
+        server.save = self._save
+        server.run_tests_sandboxed = self._sandbox
+        server.ollama_json = self._ollama_json
+        server.upstream = self._upstream
+        server.JOB.update(status="idle", model=None, error=None)
+
+    def _run(self, repeats, models):
+        final = {
+            "done": True,
+            "done_reason": "stop",
+            "load_duration": 500_000_000,
+            "prompt_eval_count": 120,
+            "prompt_eval_duration": 300_000_000,
+            "eval_count": 300,
+            "eval_duration": 6_000_000_000,
+            "prompt_eval_cached_count": 0,
+        }
+        server.save = lambda run, session, position: self.saved.append(run)
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            self.sandbox_calls.append(code)
+            or {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            return {"models": []} if path == "/api/ps" else {}
+
+        class Response:
+            def __enter__(self):
+                return iter([json.dumps({"response": "x"}).encode(),
+                             json.dumps(final).encode()])
+            def __exit__(self, *exc):
+                return False
+
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: Response()
+        server.benchmark(models, "warm", "sess", 8192, repeats=repeats,
+                         prompt=server.DEFAULT_PROMPT)
+
+    def test_sandbox_once_when_repeats_three(self):
+        self._run(repeats=3, models=["m1"])
+        self.assertEqual(
+            len(self.sandbox_calls), 1,
+            f"run_tests_sandboxed called {len(self.sandbox_calls)} times, expected 1")
+        # Every repeat's saved run still carries the same correctness result.
+        self.assertEqual(len(self.saved), 3)
+        for run in self.saved:
+            self.assertEqual(
+                run["quality"],
+                {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+
+    def test_sandbox_once_per_model(self):
+        self._run(repeats=2, models=["m1", "m2"])
+        self.assertEqual(len(self.sandbox_calls), 2)
+        self.assertEqual(len(self.saved), 4)
+        for run in self.saved:
+            self.assertEqual(
+                run["quality"],
+                {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+
+
 if __name__ == "__main__":
     unittest.main()
