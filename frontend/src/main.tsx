@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code2, Copy, Cpu, FlaskConical, Gauge, HelpCircle, History, Languages, Monitor, Play, Power, Radio, RotateCcw, Timer, Trash2, Trophy, X, Zap } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "./button";
+import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, type Correctness, type QualityError } from "./correctness";
 import "./style.css";
 
 const VERSION = "0.2.0";
@@ -152,7 +153,6 @@ const strings = {
 type Language = keyof typeof strings;
 type Theme = "system" | "dark" | "light";
 type Mode = "warm" | "cold";
-type QualityError = "timeout" | "syntax" | "no_tests" | "exec";
 type Run = {
   id: number; session: string | null; position: number | null;
   date: string; model: string; mode: Mode; first: number | null; total: number; load: number | null;
@@ -205,29 +205,6 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: "no-store" });
   if (!response.ok) throw new Error(String(response.status));
   return response.json();
-}
-
-type Correctness = { kind: "pass" | "fail" | "error"; passed: number | null; total: number | null; error: QualityError | null };
-
-function correctnessOf(s: { correct: boolean | null; passed: number | null; tests: number | null; quality_error: QualityError | null }): Correctness | null {
-  if (s.correct === true) return { kind: "pass", passed: s.passed, total: s.tests, error: null };
-  if (s.correct === false) return { kind: "fail", passed: s.passed, total: s.tests, error: null };
-  if (s.quality_error) return { kind: "error", passed: null, total: null, error: s.quality_error };
-  return null;
-}
-
-function runCorrectness(r: Run): Correctness | null {
-  return r.quality
-    ? correctnessOf({ correct: r.quality.correct, passed: r.quality.passed, tests: r.quality.total, quality_error: r.quality.quality_error })
-    : null;
-}
-
-function correctnessScore(s: { correct: boolean | null }): number {
-  return s.correct === true ? 100 : s.correct === false ? 50 : 0;
-}
-
-function hasCorrectness(s: { passed: number | null; tests: number | null; quality_error: QualityError | null }): boolean {
-  return s.passed !== null || s.tests !== null || s.quality_error !== null;
 }
 
 function CorrectnessBadge({ value, texts }: { value: Correctness; texts: { testsLabel: string; qualityErr: Record<QualityError, string> } }) {
@@ -647,7 +624,7 @@ function App() {
         {bench.runs.length ? <div className="scroll"><table>
           <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
           <tbody>{bench.runs.map((r, i) => {
-            const quality = runCorrectness(r);
+            const quality = correctnessOfQuality(r.quality);
             return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
               <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
               <td>{quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>}</td></tr>;
