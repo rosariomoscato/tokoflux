@@ -340,7 +340,7 @@ class PromptApiTests(unittest.TestCase):
 
 
 class SandboxTests(unittest.TestCase):
-    """The sandbox runner executes generated unittest cases in an isolated subprocess."""
+    """The runner executes generated unittest cases in a child Python process."""
 
     PASSING = '''
 import unittest

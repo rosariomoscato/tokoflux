@@ -38,9 +38,15 @@ To set Tokoflux up from GitHub in one command (first install or recovery, e.g. a
 - **A caldo** precarica il modello prima di avviare il cronometro. **A freddo** scarica il modello dalla memoria prima della prova; la cache del sistema operativo può comunque conservare dati dell’SSD.
 - Il **primo token** è il primo frammento di risposta o ragionamento ricevuto in streaming. Il **tempo totale** è misurato dal server Tokoflux. I token/s provengono dai conteggi e dai tempi di Ollama. A caldo, la cache del prompt può incidere sulla misura.
 - La **quota del modello sulla GPU** rappresenta la memoria del modello allocata sulla GPU secondo Ollama. Il carico istantaneo della Radeon è una misura diversa.
-- La **correttezza** esegue i test generati dal modello in una sandbox isolata (subprocess `python -I`, timeout di 10 s, ambiente minimale, nessuna scrittura del testo generato): ogni prova riporta quanti test passano (es. 4/4) e un esito «corretto / errato / errore». Viene salvato solo l’esito, mai il testo generato.
+- La **correttezza** esegue i test generati dal modello in un processo Python separato (`python -I`, timeout di 10 s, ambiente minimale, cartella temporanea): ogni prova riporta quanti test passano (es. 4/4) e un esito «corretto / errato / errore». Viene salvato solo l’esito, mai il testo generato. **Attenzione:** non è una sandbox di sicurezza (vedi [Limiti della verifica di correttezza](#limiti-della-verifica-di-correttezza--correctness-check-limits)).
 - La prima versione monitora le richieste di benchmark inviate da Tokoflux.
 - In **Benchmark** puoi incollare un prompt personalizzato (o ripristinare quello predefinito). Un prompt personalizzato viene misurato solo sulla velocità, senza verifica di correttezza; resta in memoria e non viene salvato nello storico.
+
+## Limiti della verifica di correttezza / Correctness check limits
+
+La verifica di correttezza **non è una sandbox di sicurezza**. Il codice generato dai modelli viene eseguito sul tuo computer con i tuoi privilegi: può leggere o scrivere i file a cui hai accesso, aprire connessioni di rete o avviare altri processi. Tokoflux applica solo un timeout di 10 s, un ambiente minimale, una cartella temporanea e la modalità `-I` di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.
+
+The correctness check **is not a security sandbox**. Model-generated code runs on your computer with your privileges: it can read or write files you can access, open network connections or start other processes. Tokoflux only applies a 10 s timeout, a minimal environment, a temp working directory and Python's `-I` mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.
 
 ## Novità 0.1.1 / What’s new in 0.1.1
 
@@ -54,8 +60,8 @@ To set Tokoflux up from GitHub in one command (first install or recovery, e.g. a
 
 ## Novità 0.2.0 / What’s new in 0.2.0
 
-- Asse della **qualità**: Tokoflux ora esegue il codice e i casi `unittest` generati dal modello in una sandbox isolata e mostra la correttezza accanto alla velocità. In **Ultima prova** e nel **Confronto** compare un badge (es. ✓ 4/4), e la correttezza contribuisce al calcolo del vincitore.
-- La sandbox usa un subprocess `python -I` (modalità isolata) con timeout di 10 s e ambiente minimale; il testo generato non viene mai scritto su disco né conservato: si salva solo l’esito (passati/totali, esito corretto/errato/errore).
+- Asse della **qualità**: Tokoflux ora esegue il codice e i casi `unittest` generati dal modello in un processo separato con isolamento limitato e mostra la correttezza accanto alla velocità. In **Ultima prova** e nel **Confronto** compare un badge (es. ✓ 4/4), e la correttezza contribuisce al calcolo del vincitore.
+- Il processo di verifica usa `python -I` (modalità isolata) con timeout di 10 s, ambiente minimale e cartella temporanea; il testo generato non viene mai scritto su disco né conservato: si salva solo l’esito (passati/totali, esito corretto/errato/errore). Non è una sandbox di sicurezza: vedi [Limiti della verifica di correttezza](#limiti-della-verifica-di-correttezza--correctness-check-limits).
 - Le risposte non eseguibili (errore di sintassi, timeout, testo non-codice) sono distinte dai test falliti e non interrompono mai il benchmark.
 - Ogni prova ripete la misura **più volte per modello** (3 ripetizioni di default, al massimo 5) e mostra la **mediana** con l’intervallo **min–max**, più affidabile di un singolo campione. / Each run repeats the measurement **several times per model** (3 repeats by default, max 5) and shows the **median** with the **min–max** spread, more reliable than a single sample.
 - **Prompt personalizzato** in Benchmark: misurato solo sulla velocità, resta in memoria e non viene salvato nello storico. / **Custom prompt** in Benchmark: speed-only, kept in memory and never saved to history.
