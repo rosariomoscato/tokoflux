@@ -61,6 +61,7 @@ const strings = {
     winner: "Vince", tie: "Pareggio", ofMetrics: "metriche",
     quality: "Correttezza", testsLabel: "test",
     qualityErr: { timeout: "timeout", syntax: "sintassi", no_tests: "nessun test", exec: "errore" },
+    speedOnly: "solo velocità",
     clearHistory: "Pulisci storico", clearHistoryConfirm: "Eliminare tutti i risultati?",
     resetApp: "Resetta app", resetAppConfirm: "Ripristinare l’app (storico e preferenze)?",
     yesClear: "Sì, elimina", yesReset: "Sì, ripristina", cancel: "Annulla",
@@ -127,6 +128,7 @@ const strings = {
     winner: "Winner", tie: "Tie", ofMetrics: "metrics",
     quality: "Correctness", testsLabel: "tests",
     qualityErr: { timeout: "timeout", syntax: "syntax", no_tests: "no tests", exec: "error" },
+    speedOnly: "speed-only",
     clearHistory: "Clear history", clearHistoryConfirm: "Delete all results?",
     resetApp: "Reset app", resetAppConfirm: "Reset the app (history and preferences)?",
     yesClear: "Yes, delete", yesReset: "Yes, reset", cancel: "Cancel",
@@ -212,6 +214,12 @@ function correctnessOf(s: { correct: boolean | null; passed: number | null; test
   if (s.correct === false) return { kind: "fail", passed: s.passed, total: s.tests, error: null };
   if (s.quality_error) return { kind: "error", passed: null, total: null, error: s.quality_error };
   return null;
+}
+
+function runCorrectness(r: Run): Correctness | null {
+  return r.quality
+    ? correctnessOf({ correct: r.quality.correct, passed: r.quality.passed, tests: r.quality.total, quality_error: r.quality.quality_error })
+    : null;
 }
 
 function correctnessScore(s: { correct: boolean | null }): number {
@@ -637,9 +645,13 @@ function App() {
           </div>
         </div>
         {bench.runs.length ? <div className="scroll"><table>
-          <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
-          <tbody>{bench.runs.map((r, i) => <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
-            <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td></tr>)}</tbody>
+          <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+          <tbody>{bench.runs.map((r, i) => {
+            const quality = runCorrectness(r);
+            return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
+              <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
+              <td>{quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>}</td></tr>;
+          })}</tbody>
         </table></div> : <p>{t.empty}</p>}
       </section>
     </main>
