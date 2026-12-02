@@ -1,5 +1,6 @@
 """Tokoflux local server. Requires only the Python standard library."""
 import argparse
+import ctypes
 from contextlib import closing
 from datetime import datetime, timezone
 from functools import partial
@@ -35,12 +36,14 @@ OPENER = build_opener(ProxyHandler({}))
 LOCK = Lock()
 SANDBOX_TIMEOUT = 10.0
 # Runs the generated code's unittest cases in a child `python -I` process with a
-# timeout, a minimal environment and a disposable temp working directory. This is
-# NOT a security sandbox: `-I` only ignores PYTHONPATH and user site-packages, so
-# the generated code is exec'd with the user's own privileges and can read or write
-# files, open sockets or spawn processes. The generated text arrives on stdin, is
-# never written to disk by Tokoflux, and only counts or a short status leave the child.
-# The child prints one JSON line to the real stdout; the runner parses it in the parent.
+# timeout, a minimal environment and a disposable temp working directory, confined
+# in a Windows Job Object so it can no longer spawn child processes (any process it
+# does start is killed when the job ends). This is process confinement, NOT a
+# security sandbox: the generated code is exec'd with the user's own privileges and
+# can still read or write files or open sockets. The generated text arrives on
+# stdin, is never written to disk by Tokoflux, and only counts or a short status
+# leave the child. The child prints one JSON line to the real stdout; the runner
+# parses it in the parent.
 HARNESS = '''
 import io
 import json
@@ -206,17 +209,133 @@ def _sandbox_env():
     return env
 
 
+class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("PerProcessUserTimeLimit", ctypes.c_longlong),
+        ("PerJobUserTimeLimit", ctypes.c_longlong),
+        ("LimitFlags", ctypes.c_uint32),
+        ("MinimumWorkingSetSize", ctypes.c_size_t),
+        ("MaximumWorkingSetSize", ctypes.c_size_t),
+        ("ActiveProcessLimit", ctypes.c_uint32),
+        ("Affinity", ctypes.c_size_t),
+        ("PriorityClass", ctypes.c_uint32),
+        ("SchedulingClass", ctypes.c_uint32),
+    ]
+
+
+class _IO_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("ReadOperationCount", ctypes.c_ulonglong),
+        ("WriteOperationCount", ctypes.c_ulonglong),
+        ("OtherOperationCount", ctypes.c_ulonglong),
+        ("ReadTransferCount", ctypes.c_ulonglong),
+        ("WriteTransferCount", ctypes.c_ulonglong),
+        ("OtherTransferCount", ctypes.c_ulonglong),
+    ]
+
+
+class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+        ("IoInfo", _IO_COUNTERS),
+        ("ProcessMemoryLimit", ctypes.c_size_t),
+        ("JobMemoryLimit", ctypes.c_size_t),
+        ("PeakProcessMemoryUsed", ctypes.c_size_t),
+        ("PeakJobMemoryUsed", ctypes.c_size_t),
+    ]
+
+
+_JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+_JOBOBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
+_PROCESS_SET_QUOTA = 0x0100
+_PROCESS_TERMINATE = 0x0001
+
+
+class _WindowsJob:
+    """A Win32 Job Object that confines the correctness child process.
+
+    Enforces two process limits (this is process confinement, not a security
+    sandbox — the filesystem and the network are not isolated):
+
+    * ``JOB_OBJECT_LIMIT_ACTIVE_PROCESS`` = 1 — the child cannot start any
+      further process: ``subprocess`` / ``os.system`` calls inside the generated
+      code fail.
+    * ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`` — closing the handle kills every
+      process still in the job, so a timed-out child and any descendant it
+      started are always reaped.
+    """
+
+    def __init__(self):
+        self._k = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._k.CreateJobObjectW.restype = ctypes.c_void_p
+        self._k.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+        self._k.SetInformationJobObject.restype = ctypes.c_int32
+        self._k.SetInformationJobObject.argtypes = [
+            ctypes.c_void_p, ctypes.c_int32, ctypes.c_void_p, ctypes.c_uint32]
+        self._k.AssignProcessToJobObject.restype = ctypes.c_int32
+        self._k.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        self._k.OpenProcess.restype = ctypes.c_void_p
+        self._k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_uint32]
+        self._k.CloseHandle.restype = ctypes.c_int32
+        self._k.CloseHandle.argtypes = [ctypes.c_void_p]
+        self._job = self._k.CreateJobObjectW(None, None)
+        if not self._job:
+            raise OSError("CreateJobObjectW failed")
+        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = (
+            _JOB_OBJECT_LIMIT_ACTIVE_PROCESS | _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+        info.BasicLimitInformation.ActiveProcessLimit = 1
+        if not self._k.SetInformationJobObject(
+                self._job, _JOBOBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+                ctypes.byref(info), ctypes.sizeof(info)):
+            self._k.CloseHandle(self._job)
+            self._job = None
+            raise OSError("SetInformationJobObject failed")
+
+    def assign(self, pid):
+        """Attach the child (by PID) to the job, before it runs its code."""
+        process = self._k.OpenProcess(
+            _PROCESS_SET_QUOTA | _PROCESS_TERMINATE, False, pid)
+        if not process:
+            return False
+        try:
+            return bool(self._k.AssignProcessToJobObject(self._job, process))
+        finally:
+            self._k.CloseHandle(process)
+
+    def close(self):
+        """Close the handle; KILL_ON_JOB_CLOSE terminates any stragglers."""
+        if self._job:
+            self._k.CloseHandle(self._job)
+            self._job = None
+
+
+def _confine_process():
+    """Return a Job Object for the correctness child, or None when unavailable
+    (non-Windows, or if the job could not be created/configured). The runner
+    then executes the child unconfined instead of failing."""
+    if os.name != "nt":
+        return None
+    try:
+        return _WindowsJob()
+    except OSError:
+        return None
+
+
 def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
     """Execute the generated code's unittest cases in a child Python process and
     return a correctness result. Never raises; failures map to `quality_error`.
 
     The child runs ``python -I`` (isolated mode) with a timeout, a minimal
-    environment and a disposable temp working directory. This is a correctness
-    check, not a security sandbox: ``-I`` only ignores ``PYTHONPATH`` and user
-    site-packages, so the generated code runs with the user's own privileges and
-    can read or write files, open sockets or spawn processes. The generated text
-    is passed on stdin, is never written to disk by Tokoflux, and only pass/total
-    counts or a short status code are returned.
+    environment and a disposable temp working directory, confined in a Windows
+    Job Object (``JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 1`` and
+    ``JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE``): the generated code can no longer
+    start child processes, and any process it does start is killed when the job
+    ends. This is process confinement, not a security sandbox: the code runs
+    with the user's own privileges and can still read or write files or open
+    sockets. The generated text is passed on stdin, is never written to disk by
+    Tokoflux, and only pass/total counts or a short status code are returned.
 
     Returns ``{"correct", "passed", "total", "quality_error"}`` where ``correct``
     is True only when all discovered tests pass, and ``quality_error`` is one of
@@ -224,19 +343,33 @@ def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
     """
     if not isinstance(code, str) or not code.strip():
         return {"correct": None, "passed": None, "total": None, "quality_error": "no_tests"}
+    job = _confine_process()
     with tempfile.TemporaryDirectory() as workdir:
         try:
-            process = subprocess.run(
+            process = subprocess.Popen(
                 [sys.executable, "-I", "-c", HARNESS],
-                input=code.encode("utf-8", "replace"), capture_output=True,
-                timeout=timeout, cwd=workdir, env=_sandbox_env(),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, cwd=workdir, env=_sandbox_env(),
             )
-        except subprocess.TimeoutExpired:
-            return {"correct": None, "passed": None, "total": None, "quality_error": "timeout"}
         except OSError:
+            if job:
+                job.close()
             return {"correct": None, "passed": None, "total": None, "quality_error": "exec"}
+        if job:
+            job.assign(process.pid)
+        try:
+            try:
+                stdout, _ = process.communicate(
+                    input=code.encode("utf-8", "replace"), timeout=timeout)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate()
+                return {"correct": None, "passed": None, "total": None, "quality_error": "timeout"}
+        finally:
+            if job:
+                job.close()
     try:
-        lines = process.stdout.decode("utf-8", "replace").strip().splitlines()
+        lines = stdout.decode("utf-8", "replace").strip().splitlines()
         result = json.loads(lines[-1])
     except (ValueError, IndexError):
         return {"correct": None, "passed": None, "total": None, "quality_error": "exec"}

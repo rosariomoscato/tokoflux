@@ -42,7 +42,7 @@ const strings = {
     whatPromptText: "Il prompt chiede a ogni modello di scrivere una funzione Python che unisce intervalli chiusi sovrapposti senza modificare l’input, con quattro casi di test unittest (input vuoto, intervalli non ordinati, estremi che si toccano, intervalli separati). Il testo resta in inglese.",
     testsNote: "I test generati vengono eseguiti sul tuo computer: Tokoflux verifica la correttezza oltre alla velocità. Viene salvato solo il risultato, mai il testo generato.",
     isolationTitle: "Limiti della verifica di correttezza",
-    isolationWarning: "La verifica di correttezza non è una vera sandbox di sicurezza. Il codice generato dal modello viene eseguito sul tuo computer con i tuoi privilegi: può leggere o scrivere i file a cui hai accesso, aprire connessioni di rete o avviare altri processi. Tokoflux applica solo un timeout, un ambiente minimale, una cartella temporanea e la modalità -I di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.",
+    isolationWarning: "La verifica di correttezza non è una vera sandbox di sicurezza. Il codice generato dal modello viene eseguito sul tuo computer con i tuoi privilegi: può ancora leggere o scrivere i file a cui hai accesso e aprire connessioni di rete, ma non può più avviare altri processi (su Windows la verifica gira in un Job Object che vieta i processi figlio e li termina a fine prova). Tokoflux applica solo un timeout, un ambiente minimale, una cartella temporanea e la modalità -I di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.",
     readMetrics: "Come leggere le metriche",
     readMetricsList: [
       "Velocità di generazione (tok/s): token prodotti al secondo.",
@@ -109,7 +109,7 @@ const strings = {
     whatPromptText: "The prompt asks each model to write a Python function that merges closed overlapping intervals without mutating its input, with four unittest cases (empty input, unsorted intervals, touching endpoints, separate intervals). The text stays in English.",
     testsNote: "Generated tests are executed on your computer: Tokoflux checks correctness alongside speed. Only the result is stored, never the generated text.",
     isolationTitle: "Correctness check limits",
-    isolationWarning: "The correctness check is not a real security sandbox. Model-generated code runs on your computer with your privileges: it can read or write the files you can access, open network connections or start other processes. Tokoflux only applies a timeout, a minimal environment, a temp working directory and Python's -I mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.",
+    isolationWarning: "The correctness check is not a real security sandbox. Model-generated code runs on your computer with your privileges: it can still read or write the files you can access and open network connections, but it can no longer start other processes (on Windows the check runs in a Job Object that forbids child processes and kills them when the run ends). Tokoflux only applies a timeout, a minimal environment, a temp working directory and Python's -I mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.",
     readMetrics: "How to read the metrics",
     readMetricsList: [
       "Generation speed (tok/s): tokens produced per second.",

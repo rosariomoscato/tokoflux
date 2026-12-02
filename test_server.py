@@ -1,5 +1,6 @@
 """Tests for the Tokoflux server (stdlib unittest, no external dependencies)."""
 import json
+import os
 import threading
 import unittest
 from functools import partial
@@ -426,6 +427,24 @@ class TestMerge(unittest.TestCase):
         result = server.run_tests_sandboxed(code, timeout=1)
         self.assertIsNone(result["correct"])
         self.assertEqual(result["quality_error"], "timeout")
+
+    @unittest.skipUnless(os.name == "nt", "job-object confinement is Windows-only")
+    def test_cannot_spawn_child_processes(self):
+        # The child runs in a Job Object with ACTIVE_PROCESS = 1, so any attempt
+        # to spawn a subprocess fails (CreateProcess -> ERROR_NOT_ENOUGH_QUOTA).
+        # The test passes only when that spawn is blocked.
+        code = ("import subprocess, sys, unittest\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_no_spawn(self):\n"
+                "        try:\n"
+                "            subprocess.run([sys.executable, '-c', 'pass'], timeout=5)\n"
+                "        except Exception:\n"
+                "            return  # confinement blocked the spawn\n"
+                "        self.fail('generated code spawned a child process')\n")
+        result = server.run_tests_sandboxed(code)
+        self.assertTrue(result["correct"], result)
+        self.assertEqual(result["passed"], 1)
+        self.assertEqual(result["total"], 1)
 
     def test_never_crashes_on_garbage(self):
         for sample in ("", "   ", "\x00\x01\x02", "\ud800"):
