@@ -309,9 +309,9 @@ function App() {
 
   const available = status?.models.map(m => m.name) ?? [];
   const sizeOf = (name: string) => status?.models.find(m => m.name === name)?.size ?? 0;
-  const modelA = available.includes(first) ? first : available.includes("qwen3.8:27b") ? "qwen3.8:27b" : available[0] ?? "";
+  const modelA = available.includes(first) ? first : available[0] ?? "";
   const others = available.filter((name) => name !== modelA);
-  const modelB = second === null ? (others.includes("inkling-2-mini:latest") ? "inkling-2-mini:latest" : "") : others.includes(second) ? second : "";
+  const modelB = second === null ? "" : others.includes(second) ? second : "";
   const busy = starting || bench.job.status === "running";
   const sizeA = sizeOf(modelA);
   const sizeB = modelB ? sizeOf(modelB) : 0;
