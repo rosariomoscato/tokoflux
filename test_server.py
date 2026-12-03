@@ -643,5 +643,73 @@ class SandboxOncePerModelTests(unittest.TestCase):
                 {"correct": True, "passed": 4, "total": 4, "quality_error": None})
 
 
+class TruncatedRunTests(unittest.TestCase):
+    """#31: a length-truncated generation is inconclusive, not a quality failure."""
+
+    def setUp(self):
+        self._save = server.save
+        self._sandbox = server.run_tests_sandboxed
+        self._ollama_json = server.ollama_json
+        self._upstream = server.upstream
+        server.JOB.update(status="idle", model=None, error=None)
+        self.saved = []
+        self.sandbox_calls = []
+
+    def tearDown(self):
+        server.save = self._save
+        server.run_tests_sandboxed = self._sandbox
+        server.ollama_json = self._ollama_json
+        server.upstream = self._upstream
+        server.JOB.update(status="idle", model=None, error=None)
+
+    def _run_with_reason(self, done_reason):
+        final = {
+            "done": True,
+            "done_reason": done_reason,
+            "load_duration": 500_000_000,
+            "prompt_eval_count": 120,
+            "prompt_eval_duration": 300_000_000,
+            "eval_count": 300,
+            "eval_duration": 6_000_000_000,
+            "prompt_eval_cached_count": 0,
+        }
+        server.save = lambda run, session, position: self.saved.append(run)
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            self.sandbox_calls.append(code)
+            or {"correct": None, "passed": None, "total": None, "quality_error": "syntax"})
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            return {"models": []} if path == "/api/ps" else {}
+
+        class Response:
+            def __enter__(self):
+                return iter([json.dumps({"response": "def merge(intervals):"}).encode(),
+                             json.dumps(final).encode()])
+            def __exit__(self, *exc):
+                return False
+
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: Response()
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1,
+                         prompt=server.DEFAULT_PROMPT)
+
+    def test_length_truncation_records_no_quality_verdict(self):
+        self._run_with_reason("length")
+        self.assertEqual(
+            self.sandbox_calls, [],
+            "run_tests_sandboxed must not run on a length-truncated generation")
+        self.assertEqual(len(self.saved), 1)
+        self.assertIsNone(self.saved[0]["quality"], self.saved[0])
+        self.assertEqual(self.saved[0]["stop"], "length")
+
+    def test_stop_reason_still_records_a_verdict(self):
+        self._run_with_reason("stop")
+        self.assertEqual(len(self.sandbox_calls), 1)
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(self.saved[0]["quality"],
+                         {"correct": None, "passed": None, "total": None,
+                          "quality_error": "syntax"})
+
+
 if __name__ == "__main__":
     unittest.main()

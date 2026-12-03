@@ -20,14 +20,14 @@ test("precondition: the stop reason is persisted and summarised", () => {
 
 test("the hero 'Latest run' view surfaces the output limit", () => {
   assert.ok(
-    src.includes('selectedSummary.stop === "length"'),
+    src.includes("isTruncated(selectedSummary)"),
     "the hero view must render a limit indicator when the selected summary hit the output cap",
   );
 });
 
 test("the history table marks truncated rows", () => {
   assert.ok(
-    src.includes('r.stop === "length"'),
+    src.includes("isTruncated(r)"),
     "each history row must mark a run whose stop reason is 'length'",
   );
 });

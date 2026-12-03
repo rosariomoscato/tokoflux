@@ -50,3 +50,11 @@ export function hasCorrectness(s: {
 }): boolean {
   return s.passed !== null || s.tests !== null || s.quality_error !== null;
 }
+
+// A run whose generation hit the output limit (`stop === "length"`) is
+// inconclusive for correctness: its answer was cut off mid-generation, not
+// necessarily wrong. No correctness badge is shown for it — only the
+// "limit reached" indicator — and it never counts as a correctness loss.
+export function isTruncated(s: { stop?: string | null }): boolean {
+  return s.stop === "length";
+}

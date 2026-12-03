@@ -5,6 +5,7 @@ import {
   correctnessOfQuality,
   correctnessScore,
   hasCorrectness,
+  isTruncated,
 } from "../src/correctness.ts";
 
 test("correctnessOf maps a passing result to a pass badge", () => {
@@ -56,4 +57,11 @@ test("hasCorrectness is true only when some quality signal exists", () => {
   assert.equal(hasCorrectness({ passed: 4, tests: 4, quality_error: null }), true);
   assert.equal(hasCorrectness({ passed: null, tests: null, quality_error: "syntax" }), true);
   assert.equal(hasCorrectness({ passed: null, tests: null, quality_error: null }), false);
+});
+
+test("isTruncated is true only for an output-limit stop reason", () => {
+  assert.equal(isTruncated({ stop: "length" }), true);
+  assert.equal(isTruncated({ stop: "stop" }), false);
+  assert.equal(isTruncated({ stop: null }), false);
+  assert.equal(isTruncated({}), false);
 });

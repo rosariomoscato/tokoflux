@@ -420,6 +420,7 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                                           "keep_alive": 0 if mode == "cold" else "5m"}, 120)
             runs = []
             generated = ""
+            truncated = False
             for _ in range(repeats):
                 start, first, final = perf_counter(), None, None
                 parts = []
@@ -445,6 +446,9 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                 elapsed = round(perf_counter() - start, 3)
                 if not generated:
                     generated = "".join(parts)
+                    # `generated` is the text of the first repeat; its `done_reason`
+                    # decides whether that text was cut off by the output limit.
+                    truncated = final.get("done_reason") == "length"
                 try:
                     active = next((item for item in ollama_json("/api/ps")["models"]
                                    if item["name"] == model), {})
@@ -472,7 +476,11 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
             # The generated text is executed in a child process with limited isolation
             # (not a security sandbox); only the pass/total result is persisted, never
             # the text.
-            quality = run_tests_sandboxed(generated) if prompt == DEFAULT_PROMPT else None
+            # A length-truncated answer is inconclusive, not a correctness failure:
+            # skip the sandbox and record no quality verdict so the UI shows only the
+            # "limit reached" warning (#31).
+            quality = (run_tests_sandboxed(generated)
+                       if (prompt == DEFAULT_PROMPT and not truncated) else None)
             for run in runs:
                 run["quality"] = quality
                 save(run, session, position)
