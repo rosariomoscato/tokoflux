@@ -3,6 +3,7 @@ import json
 import os
 import threading
 import unittest
+from unittest import mock
 from functools import partial
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
@@ -451,6 +452,52 @@ class TestMerge(unittest.TestCase):
             result = server.run_tests_sandboxed(sample)
             self.assertIn("quality_error", result)
             self.assertIsNone(result["correct"])
+
+
+class ConfinementWarningTests(unittest.TestCase):
+    """#30: a Windows run that falls back to unconfined execution logs a warning."""
+
+    class _FakeJob:
+        def __init__(self, assign_result):
+            self.assign_result = assign_result
+            self.assigned = []
+
+        def assign(self, pid):
+            self.assigned.append(pid)
+            return self.assign_result
+
+        def close(self):
+            pass
+
+    def test_non_windows_is_silent(self):
+        with mock.patch.object(server.os, "name", "posix"), \
+                mock.patch.object(server, "_warn_unconfined") as warn:
+            self.assertIsNone(server._confine_process())
+            warn.assert_not_called()
+
+    def test_confine_failure_warns_once(self):
+        with mock.patch.object(server, "_WindowsJob", side_effect=OSError("boom")), \
+                mock.patch.object(server, "_warn_unconfined") as warn:
+            self.assertIsNone(server._confine_process())
+            warn.assert_called_once()
+
+    def test_assign_failure_warns_and_still_runs(self):
+        with mock.patch.object(server, "_confine_process",
+                               return_value=self._FakeJob(False)), \
+                mock.patch.object(server, "_warn_unconfined") as warn:
+            result = server.run_tests_sandboxed(SandboxTests.PASSING)
+        self.assertTrue(result["correct"], result)
+        self.assertEqual(result["passed"], 4)
+        self.assertIsNone(result["quality_error"])
+        warn.assert_called_once()
+
+    def test_assign_success_is_silent(self):
+        with mock.patch.object(server, "_confine_process",
+                               return_value=self._FakeJob(True)), \
+                mock.patch.object(server, "_warn_unconfined") as warn:
+            result = server.run_tests_sandboxed(SandboxTests.PASSING)
+        self.assertTrue(result["correct"], result)
+        warn.assert_not_called()
 
 
 class CorrectnessPersistenceTests(unittest.TestCase):
