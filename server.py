@@ -311,6 +311,16 @@ class _WindowsJob:
             self._job = None
 
 
+def _warn_unconfined(reason):
+    """Log that the correctness check is about to run unconfined.
+
+    Observability only: the run still proceeds (the child is not failed), so a
+    user who trusts the README/UI guarantee that the check "can no longer start
+    other processes" sees that the Job Object was not actually in force.
+    """
+    print(f"Warning: correctness check running unconfined: {reason}", flush=True)
+
+
 def _confine_process():
     """Return a Job Object for the correctness child, or None when unavailable
     (non-Windows, or if the job could not be created/configured). The runner
@@ -320,6 +330,7 @@ def _confine_process():
     try:
         return _WindowsJob()
     except OSError:
+        _warn_unconfined("could not create or configure the Job Object")
         return None
 
 
@@ -355,8 +366,12 @@ def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
             if job:
                 job.close()
             return {"correct": None, "passed": None, "total": None, "quality_error": "exec"}
-        if job:
-            job.assign(process.pid)
+        if job and not job.assign(process.pid):
+            # e.g. the child is already inside another Job Object (Tokoflux
+            # launched from a CI runner, a debugger or Windows Sandbox), so the
+            # ACTIVE_PROCESS / KILL_ON_JOB_CLOSE limits are not enforced. The
+            # child still runs; we only tell the user it is unconfined.
+            _warn_unconfined("could not assign the child process to the Job Object")
         try:
             try:
                 stdout, _ = process.communicate(
