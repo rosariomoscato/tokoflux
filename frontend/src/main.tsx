@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code2, Copy, Cpu, FlaskConical, Gauge, HelpCircle, History, Languages, Monitor, Play, Power, Radio, RotateCcw, Timer, Trash2, TriangleAlert, Trophy, X, Zap } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "./button";
-import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, type Correctness, type QualityError } from "./correctness";
+import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, isTruncated, type Correctness, type QualityError } from "./correctness";
 import "./style.css";
 
 const VERSION = "0.2.0";
@@ -503,9 +503,9 @@ function App() {
             <div className="lead"><div>{t.decode}</div><strong>{format(selectedSummary.decode)}</strong><span>{t.units}</span>
               {decodeSpread && <em className="spread" title={t.spread}>{format(decodeSpread[0])}–{format(decodeSpread[1])} {t.units}</em>}
             </div>
-            {(selectedQuality || selectedSummary.stop === "length") && <div className="quality-line">
-              {selectedQuality && <CorrectnessBadge value={selectedQuality} texts={t} />}
-              {selectedSummary.stop === "length" && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}
+            {(selectedQuality || isTruncated(selectedSummary)) && <div className="quality-line">
+              {selectedQuality && !isTruncated(selectedSummary) && <CorrectnessBadge value={selectedQuality} texts={t} />}
+              {isTruncated(selectedSummary) && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}
             </div>}
             {chart.length > 1 ? <div className="plot" role="img" aria-label={t.trend}>
               <ResponsiveContainer width="100%" height="100%"><AreaChart data={chart} margin={{ top: 8, right: 4, left: 4, bottom: 1 }}>
@@ -602,8 +602,8 @@ function App() {
                 [t.decode, summary.decode, t.units], [t.prompt, summary.prompt, t.units], [t.first, summary.first, "s"],
                 [t.total, summary.total, "s"], [t.load, summary.load, "s"], [t.cached, summary.cached, ""],
               ].map(([label, value, unit]) => <div key={String(label)}><dt>{label}</dt><dd>{format(value as number | null, label === t.cached ? 0 : 1)} {unit}</dd></div>)}</dl>
-              {quality && <div className="quality-line"><span>{t.quality}</span><CorrectnessBadge value={quality} texts={t} /></div>}
-              {summary.stop === "length" && <small className="error">{t.limit}</small>}
+              {quality && !isTruncated(summary) && <div className="quality-line"><span>{t.quality}</span><CorrectnessBadge value={quality} texts={t} /></div>}
+              {isTruncated(summary) && <small className="error">{t.limit}</small>}
             </article>;
           })}</div>
         </div>}
@@ -628,9 +628,10 @@ function App() {
           <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
           <tbody>{bench.runs.map((r, i) => {
             const quality = correctnessOfQuality(r.quality);
+            const truncated = isTruncated(r);
             return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
               <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
-              <td><span className="cell-quality">{quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>}{r.stop === "length" && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}</span></td></tr>;
+              <td><span className="cell-quality">{!truncated && (quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>)}{truncated && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}</span></td></tr>;
           })}</tbody>
         </table></div> : <p>{t.empty}</p>}
       </section>
