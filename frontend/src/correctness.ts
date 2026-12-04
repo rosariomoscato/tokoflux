@@ -16,6 +16,10 @@ export type QualityResult = {
   passed: number | null;
   total: number | null;
   quality_error: QualityError | null;
+  // True only when the check ran inside a Windows Job Object. Absent on runs
+  // persisted before this field existed (or speed-only runs), where the
+  // confinement outcome is unknown and no "unconfined" note is shown.
+  confined?: boolean;
 };
 
 export function correctnessOf(s: {
@@ -57,4 +61,11 @@ export function hasCorrectness(s: {
 // "limit reached" indicator — and it never counts as a correctness loss.
 export function isTruncated(s: { stop?: string | null }): boolean {
   return s.stop === "length";
+}
+
+// True only when the check demonstrably ran without the Job Object in force.
+// A missing `confined` (old history rows, or speed-only runs) is unknown, not
+// unconfined, so it yields no note.
+export function isUnconfined(q: { confined?: boolean } | null): boolean {
+  return q?.confined === false;
 }
