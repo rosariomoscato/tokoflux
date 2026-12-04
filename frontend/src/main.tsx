@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code2, Copy, Cpu, FlaskConical, Gauge, HelpCircle, History, Languages, Monitor, Play, Power, Radio, RotateCcw, Timer, Trash2, TriangleAlert, Trophy, X, Zap } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "./button";
-import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, isTruncated, type Correctness, type QualityError } from "./correctness";
+import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, isTruncated, isUnconfined, type Correctness, type QualityError } from "./correctness";
 import "./style.css";
 
 const VERSION = "0.2.0";
@@ -42,7 +42,7 @@ const strings = {
     whatPromptText: "Il prompt chiede a ogni modello di scrivere una funzione Python che unisce intervalli chiusi sovrapposti senza modificare l’input, con quattro casi di test unittest (input vuoto, intervalli non ordinati, estremi che si toccano, intervalli separati). Il testo resta in inglese.",
     testsNote: "I test generati vengono eseguiti sul tuo computer: Tokoflux verifica la correttezza oltre alla velocità. Viene salvato solo il risultato, mai il testo generato.",
     isolationTitle: "Limiti della verifica di correttezza",
-    isolationWarning: "La verifica di correttezza non è una vera sandbox di sicurezza. Il codice generato dal modello viene eseguito sul tuo computer con i tuoi privilegi: può ancora leggere o scrivere i file a cui hai accesso e aprire connessioni di rete, ma non può più avviare altri processi (su Windows la verifica gira in un Job Object che vieta i processi figlio e li termina a fine prova). Tokoflux applica solo un timeout, un ambiente minimale, una cartella temporanea e la modalità -I di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.",
+    isolationWarning: "La verifica di correttezza non è una vera sandbox di sicurezza. Il codice generato dal modello viene eseguito sul tuo computer con i tuoi privilegi: può ancora leggere o scrivere i file a cui hai accesso e aprire connessioni di rete; quando è attivo il Job Object di Windows, non può più avviare altri processi (il Job Object vieta i processi figlio e li termina a fine prova; se non è disponibile, la verifica gira senza questo limite e Tokoflux lo segnala nel risultato). Tokoflux applica solo un timeout, un ambiente minimale, una cartella temporanea e la modalità -I di Python, e non salva mai il testo generato. Usa modelli di cui ti fidi e non considerare la correttezza un confine di sicurezza.",
     readMetrics: "Come leggere le metriche",
     readMetricsList: [
       "Velocità di generazione (tok/s): token prodotti al secondo.",
@@ -63,6 +63,8 @@ const strings = {
     quality: "Correttezza", testsLabel: "test",
     qualityErr: { timeout: "timeout", syntax: "sintassi", no_tests: "nessun test", exec: "errore" },
     speedOnly: "solo velocità",
+    unconfined: "eseguita senza confinamento",
+    unconfinedHint: "Il Job Object di Windows non era in vigore: la verifica è girata senza il limite sui processi figlio.",
     clearHistory: "Pulisci storico", clearHistoryConfirm: "Eliminare tutti i risultati?",
     resetApp: "Resetta app", resetAppConfirm: "Ripristinare l’app (storico e preferenze)?",
     yesClear: "Sì, elimina", yesReset: "Sì, ripristina", cancel: "Annulla",
@@ -109,7 +111,7 @@ const strings = {
     whatPromptText: "The prompt asks each model to write a Python function that merges closed overlapping intervals without mutating its input, with four unittest cases (empty input, unsorted intervals, touching endpoints, separate intervals). The text stays in English.",
     testsNote: "Generated tests are executed on your computer: Tokoflux checks correctness alongside speed. Only the result is stored, never the generated text.",
     isolationTitle: "Correctness check limits",
-    isolationWarning: "The correctness check is not a real security sandbox. Model-generated code runs on your computer with your privileges: it can still read or write the files you can access and open network connections, but it can no longer start other processes (on Windows the check runs in a Job Object that forbids child processes and kills them when the run ends). Tokoflux only applies a timeout, a minimal environment, a temp working directory and Python's -I mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.",
+    isolationWarning: "The correctness check is not a real security sandbox. Model-generated code runs on your computer with your privileges: it can still read or write the files you can access and open network connections; when the Windows Job Object applies, it can no longer start other processes (the Job Object forbids child processes and kills them when the run ends; when it is unavailable the check runs without that limit and Tokoflux says so in the result). Tokoflux only applies a timeout, a minimal environment, a temp working directory and Python's -I mode, and never saves the generated text. Use models you trust and do not treat correctness as a security boundary.",
     readMetrics: "How to read the metrics",
     readMetricsList: [
       "Generation speed (tok/s): tokens produced per second.",
@@ -130,6 +132,8 @@ const strings = {
     quality: "Correctness", testsLabel: "tests",
     qualityErr: { timeout: "timeout", syntax: "syntax", no_tests: "no tests", exec: "error" },
     speedOnly: "speed-only",
+    unconfined: "ran unconfined",
+    unconfinedHint: "The Windows Job Object was not in force: the check ran without the child-process limit.",
     clearHistory: "Clear history", clearHistoryConfirm: "Delete all results?",
     resetApp: "Reset app", resetAppConfirm: "Reset the app (history and preferences)?",
     yesClear: "Yes, delete", yesReset: "Yes, reset", cancel: "Cancel",
@@ -158,7 +162,7 @@ type Run = {
   date: string; model: string; mode: Mode; first: number | null; total: number; load: number | null;
   prompt: number | null; decode: number | null; cached: number | null; gpu: number | null;
   context: number | null; tokens: number | null; stop: string | null;
-  quality: { correct: boolean | null; passed: number | null; total: number | null; quality_error: QualityError | null } | null;
+  quality: { correct: boolean | null; passed: number | null; total: number | null; quality_error: QualityError | null; confined?: boolean } | null;
 };
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
 type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null }; runs: Run[] };
@@ -179,7 +183,7 @@ function extent(values: (number | null | undefined)[]): [number, number] | null 
   return [Math.min(...nums), Math.max(...nums)];
 }
 
-type Summary = { model: string; count: number; date: string; stop: string | null; correct: boolean | null; passed: number | null; tests: number | null; quality_error: QualityError | null } & Record<MetricKey, number | null>;
+type Summary = { model: string; count: number; date: string; stop: string | null; correct: boolean | null; passed: number | null; tests: number | null; quality_error: QualityError | null; confined?: boolean } & Record<MetricKey, number | null>;
 
 function summarize(group: Run[]): Summary {
   const last = group[group.length - 1];
@@ -192,6 +196,7 @@ function summarize(group: Run[]): Summary {
     passed: last?.quality?.passed ?? null,
     tests: last?.quality?.total ?? null,
     quality_error: last?.quality?.quality_error ?? null,
+    confined: last?.quality?.confined,
     decode: median(group.map(run => run.decode)),
     prompt: median(group.map(run => run.prompt)),
     first: median(group.map(run => run.first)),
@@ -506,6 +511,7 @@ function App() {
             {(selectedQuality || isTruncated(selectedSummary)) && <div className="quality-line">
               {selectedQuality && !isTruncated(selectedSummary) && <CorrectnessBadge value={selectedQuality} texts={t} />}
               {isTruncated(selectedSummary) && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}
+              {isUnconfined(selectedSummary) && <span className="quality quality-unconfined" title={t.unconfinedHint}><TriangleAlert size={13} />{t.unconfined}</span>}
             </div>}
             {chart.length > 1 ? <div className="plot" role="img" aria-label={t.trend}>
               <ResponsiveContainer width="100%" height="100%"><AreaChart data={chart} margin={{ top: 8, right: 4, left: 4, bottom: 1 }}>
@@ -602,7 +608,7 @@ function App() {
                 [t.decode, summary.decode, t.units], [t.prompt, summary.prompt, t.units], [t.first, summary.first, "s"],
                 [t.total, summary.total, "s"], [t.load, summary.load, "s"], [t.cached, summary.cached, ""],
               ].map(([label, value, unit]) => <div key={String(label)}><dt>{label}</dt><dd>{format(value as number | null, label === t.cached ? 0 : 1)} {unit}</dd></div>)}</dl>
-              {quality && !isTruncated(summary) && <div className="quality-line"><span>{t.quality}</span><CorrectnessBadge value={quality} texts={t} /></div>}
+              {quality && !isTruncated(summary) && <div className="quality-line"><span>{t.quality}</span><CorrectnessBadge value={quality} texts={t} />{isUnconfined(summary) && <span className="quality quality-unconfined" title={t.unconfinedHint}><TriangleAlert size={13} />{t.unconfined}</span>}</div>}
               {isTruncated(summary) && <small className="error">{t.limit}</small>}
             </article>;
           })}</div>
@@ -631,7 +637,7 @@ function App() {
             const truncated = isTruncated(r);
             return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
               <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
-              <td><span className="cell-quality">{!truncated && (quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>)}{truncated && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}</span></td></tr>;
+              <td><span className="cell-quality">{!truncated && (quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>)}{truncated && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}{isUnconfined(r.quality) && <span className="quality quality-unconfined" title={t.unconfinedHint}><TriangleAlert size={13} />{t.unconfined}</span>}</span></td></tr>;
           })}</tbody>
         </table></div> : <p>{t.empty}</p>}
       </section>

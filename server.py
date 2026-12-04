@@ -348,13 +348,18 @@ def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
     sockets. The generated text is passed on stdin, is never written to disk by
     Tokoflux, and only pass/total counts or a short status code are returned.
 
-    Returns ``{"correct", "passed", "total", "quality_error"}`` where ``correct``
-    is True only when all discovered tests pass, and ``quality_error`` is one of
-    ``"timeout"``, ``"syntax"``, ``"no_tests"``, ``"exec"`` (or None on success).
+    Returns ``{"correct", "passed", "total", "quality_error", "confined"}``
+    where ``correct`` is True only when all discovered tests pass,
+    ``quality_error`` is one of ``"timeout"``, ``"syntax"``, ``"no_tests"``,
+    ``"exec"`` (or None on success), and ``confined`` is True only when the
+    child actually ran inside the Job Object (False when confinement was
+    unavailable or failed — the run still proceeds, unconfined).
     """
     if not isinstance(code, str) or not code.strip():
-        return {"correct": None, "passed": None, "total": None, "quality_error": "no_tests"}
+        return {"correct": None, "passed": None, "total": None,
+                "quality_error": "no_tests", "confined": False}
     job = _confine_process()
+    confined = False
     with tempfile.TemporaryDirectory() as workdir:
         try:
             process = subprocess.Popen(
@@ -365,13 +370,17 @@ def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
         except OSError:
             if job:
                 job.close()
-            return {"correct": None, "passed": None, "total": None, "quality_error": "exec"}
-        if job and not job.assign(process.pid):
-            # e.g. the child is already inside another Job Object (Tokoflux
-            # launched from a CI runner, a debugger or Windows Sandbox), so the
-            # ACTIVE_PROCESS / KILL_ON_JOB_CLOSE limits are not enforced. The
-            # child still runs; we only tell the user it is unconfined.
-            _warn_unconfined("could not assign the child process to the Job Object")
+            return {"correct": None, "passed": None, "total": None,
+                    "quality_error": "exec", "confined": False}
+        if job:
+            if job.assign(process.pid):
+                confined = True
+            else:
+                # e.g. the child is already inside another Job Object (Tokoflux
+                # launched from a CI runner, a debugger or Windows Sandbox), so
+                # the ACTIVE_PROCESS / KILL_ON_JOB_CLOSE limits are not enforced.
+                # The child still runs; we only tell the user it is unconfined.
+                _warn_unconfined("could not assign the child process to the Job Object")
         try:
             try:
                 stdout, _ = process.communicate(
@@ -379,7 +388,8 @@ def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate()
-                return {"correct": None, "passed": None, "total": None, "quality_error": "timeout"}
+                return {"correct": None, "passed": None, "total": None,
+                        "quality_error": "timeout", "confined": confined}
         finally:
             if job:
                 job.close()
@@ -387,15 +397,19 @@ def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
         lines = stdout.decode("utf-8", "replace").strip().splitlines()
         result = json.loads(lines[-1])
     except (ValueError, IndexError):
-        return {"correct": None, "passed": None, "total": None, "quality_error": "exec"}
+        return {"correct": None, "passed": None, "total": None,
+                "quality_error": "exec", "confined": confined}
     error = result.get("error")
     if error in ("syntax", "no_tests", "exec", "timeout"):
-        return {"correct": None, "passed": None, "total": None, "quality_error": error}
+        return {"correct": None, "passed": None, "total": None,
+                "quality_error": error, "confined": confined}
     if error:
-        return {"correct": None, "passed": None, "total": None, "quality_error": "exec"}
+        return {"correct": None, "passed": None, "total": None,
+                "quality_error": "exec", "confined": confined}
     passed, total = result.get("passed", 0), result.get("total", 0)
     return {"correct": bool(total > 0 and passed == total),
-            "passed": passed, "total": total, "quality_error": None}
+            "passed": passed, "total": total, "quality_error": None,
+            "confined": confined}
 
 
 def parse_selection(data):
