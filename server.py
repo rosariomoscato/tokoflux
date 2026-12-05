@@ -484,6 +484,13 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
                     "context": active.get("context_length"), "tokens": final.get("eval_count"),
                     "stop": final.get("done_reason"),
                 })
+                # Cold mode: unload the model after the timed run (and after the
+                # /api/ps read that needs it resident) so the next repeat — and the
+                # next model — starts from a genuine cold state (#40). The warm
+                # preload keep_alive "5m" already leaves it resident, so warm mode
+                # is unaffected.
+                if mode == "cold":
+                    ollama_json("/api/generate", {**load_request, "keep_alive": 0}, 120)
             # Correctness applies only to the built-in coding prompt (custom prompts
             # are speed-only). The generated text is effectively identical across
             # repeats (temperature 0, same prompt and context), so it is checked once
