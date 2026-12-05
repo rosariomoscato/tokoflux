@@ -175,6 +175,79 @@ class BenchmarkTests(unittest.TestCase):
         preload = self._run_capturing_preload("cold")
         self.assertEqual(preload["options"]["num_predict"], 0)
 
+    def _capture_all_generate_calls(self, models, mode, repeats):
+        """Run a benchmark and record every /api/generate request in call order,
+        tagged with its transport (preload/unload via ollama_json vs the timed
+        streaming request via upstream)."""
+        final = self.final_packet
+        self.generate_calls = []  # list of (kind, data), kind in {"preload", "timed"}
+        server.save = lambda run, session, position: self.saved.append((run, session, position))
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            self.sandbox_calls.append(code) or {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            if path == "/api/generate":
+                self.generate_calls.append(("preload", data))
+            if path == "/api/ps":
+                return {"models": [
+                    {"name": "m1", "size": 100, "size_vram": 100, "context_length": 8192},
+                    {"name": "m2", "size": 100, "size_vram": 100, "context_length": 8192},
+                ]}
+            return {}
+
+        class Response:
+            def __enter__(self):
+                return iter([json.dumps({"response": "x"}).encode(),
+                             json.dumps(final).encode()])
+            def __exit__(self, *exc):
+                return False
+
+        def fake_upstream(path, data=None, timeout=5):
+            if path == "/api/generate":
+                self.generate_calls.append(("timed", data))
+            return Response()
+
+        server.ollama_json = fake_ollama_json
+        server.upstream = fake_upstream
+        server.benchmark(models, mode, "sess", 8192, repeats=repeats)
+
+    def test_cold_unloads_between_every_repeat(self):
+        # Issue #40: in cold mode every repeat must start from an unloaded model.
+        # The model is unloaded once before the loop today, but each timed request
+        # then keeps it resident (keep_alive "5m"), so repeats 2..N run warm.
+        self._capture_all_generate_calls(["m1"], "cold", repeats=3)
+        timed = [i for i, (kind, _) in enumerate(self.generate_calls) if kind == "timed"]
+        unloads = [i for i, (_, data) in enumerate(self.generate_calls) if data.get("keep_alive") == 0]
+        self.assertEqual(len(timed), 3)
+        for k, t in enumerate(timed):
+            prev = timed[k - 1] if k else -1
+            self.assertTrue(any(prev < u < t for u in unloads),
+                            f"timed run #{k} is not preceded by an unload")
+
+    def test_warm_keeps_model_resident_between_repeats(self):
+        # Warm mode must keep the model resident across repeats: no unload
+        # (keep_alive 0) is ever sent, and every timed request stays at "5m".
+        self._capture_all_generate_calls(["m1"], "warm", repeats=3)
+        timed = [data for kind, data in self.generate_calls if kind == "timed"]
+        unloads = [data for _, data in self.generate_calls if data.get("keep_alive") == 0]
+        self.assertEqual(len(timed), 3)
+        self.assertEqual(unloads, [])
+        self.assertTrue(all(data.get("keep_alive") == "5m" for data in timed))
+
+    def test_cold_unloads_previous_model_before_next(self):
+        # Issue #40: the first model's last timed run leaves it resident, so the
+        # second model's cold start is measured with the first still in memory.
+        self._capture_all_generate_calls(["m1", "m2"], "cold", repeats=1)
+        timed = [(i, data) for i, (kind, data) in enumerate(self.generate_calls)
+                 if kind == "timed"]
+        self.assertEqual(len(timed), 2)
+        first_timed_idx, second_timed_idx = timed[0][0], timed[1][0]
+        # The previous model (m1) must be unloaded after its timed run, before m2's.
+        unloads_m1 = [i for i, (_, data) in enumerate(self.generate_calls)
+                      if data.get("keep_alive") == 0 and data.get("model") == "m1"]
+        self.assertTrue(any(first_timed_idx < u < second_timed_idx for u in unloads_m1),
+                        "m1 is not unloaded before m2's cold run")
+
 
 class ValidatePromptTests(unittest.TestCase):
     def test_accepts_a_normal_prompt(self):
