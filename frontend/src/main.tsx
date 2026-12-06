@@ -34,7 +34,7 @@ const strings = {
     errorOllamaOffline: "Ollama non è in esecuzione. Avvialo e riprova.",
     errorInvalidSelection: "Impostazioni della prova non valide. Controlla i modelli e le opzioni.",
     history: "Storico", empty: "Esegui la prima prova per vedere i risultati.", trend: "Andamento generazione",
-    comparison: "Confronto", date: "Data", model: "Modello", load: "Caricamento", cached: "Token del prompt in cache",
+    comparison: "Confronto", date: "Data", model: "Modello", load: "Tempo di caricamento", cached: "Token del prompt in cache",
     tokens: "token", units: "tok/s", failed: "Impossibile leggere i dati del Monitor.",
     limit: "Limite di generazione raggiunto", limitShort: "Limite raggiunto", noModels: "Nessun modello disponibile",
     spread: "min–max", repeats: "{n} ripetizioni",
@@ -179,6 +179,47 @@ type Run = {
 };
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
 type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null; error: string | null }; runs: Run[] };
+
+type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached" | "gpu" | "context";
+
+function median(values: (number | null | undefined)[]): number | null {
+  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (!nums.length) return null;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function extent(values: (number | null | undefined)[]): [number, number] | null {
+  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  if (!nums.length) return null;
+  return [Math.min(...nums), Math.max(...nums)];
+}
+
+type Summary = { model: string; count: number; date: string; stop: string | null; correct: boolean | null; passed: number | null; tests: number | null; quality_error: QualityError | null; confined?: boolean } & Record<MetricKey, number | null>;
+
+function summarize(group: Run[]): Summary {
+  const last = group[group.length - 1];
+  return {
+    model: group[0]?.model ?? "",
+    count: group.length,
+    date: last?.date ?? "",
+    stop: group.some(run => run.stop === "length") ? "length" : null,
+    correct: last?.quality?.correct ?? null,
+    passed: last?.quality?.passed ?? null,
+    tests: last?.quality?.total ?? null,
+    quality_error: last?.quality?.quality_error ?? null,
+    confined: last?.quality?.confined,
+    decode: median(group.map(run => run.decode)),
+    prompt: median(group.map(run => run.prompt)),
+    first: median(group.map(run => run.first)),
+    total: median(group.map(run => run.total)),
+    load: median(group.map(run => run.load)),
+    cached: median(group.map(run => run.cached)),
+    gpu: median(group.map(run => run.gpu)),
+    context: median(group.map(run => run.context)),
+  };
+}
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: "no-store" });
@@ -575,7 +616,8 @@ function App() {
               <dl>{[
                 [t.decode, summary.decode, t.units], [t.prompt, summary.prompt, t.units], [t.first, summary.first, "s"],
                 [t.total, summary.total, "s"], [t.load, summary.load, "s"], [t.cached, summary.cached, ""],
-              ].map(([label, value, unit]) => <div key={String(label)}><dt>{label}</dt><dd>{format(value as number | null, label === t.cached ? 0 : 1)} {unit}</dd></div>)}</dl>
+                [t.gpu, summary.gpu, "%"], [t.context, summary.context, ""],
+              ].map(([label, value, unit]) => <div key={String(label)}><dt>{label}</dt><dd>{format(value as number | null, label === t.cached || label === t.gpu || label === t.context ? 0 : 1)} {unit}</dd></div>)}</dl>
               {quality && !isTruncated(summary) && <div className="quality-line"><span>{t.quality}</span><CorrectnessBadge value={quality} texts={t} />{isUnconfined(summary) && <span className="quality quality-unconfined" title={t.unconfinedHint}><TriangleAlert size={13} />{t.unconfined}</span>}</div>}
               {isTruncated(summary) && <small className="error">{t.limit}</small>}
             </article>;
@@ -599,12 +641,13 @@ function App() {
           </div>
         </div>
         {bench.runs.length ? <div className="scroll"><table>
-          <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.load, t.cached, t.gpu, t.context, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
           <tbody>{bench.runs.map((r, i) => {
             const quality = correctnessOfQuality(r.quality);
             const truncated = isTruncated(r);
             return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
               <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
+              <td>{format(r.load)} s</td><td>{format(r.cached, 0)}</td><td>{format(r.gpu, 0)}%</td><td>{format(r.context, 0)}</td>
               <td><span className="cell-quality">{!truncated && (quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>)}{truncated && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}{isUnconfined(r.quality) && <span className="quality quality-unconfined" title={t.unconfinedHint}><TriangleAlert size={13} />{t.unconfined}</span>}</span></td></tr>;
           })}</tbody>
         </table></div> : <p>{t.empty}</p>}
