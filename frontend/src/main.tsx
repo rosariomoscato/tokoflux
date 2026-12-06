@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code2, Copy, Cpu, FlaskConical, Gauge, HelpCircle, History, Languages, Monitor, Play, Power, Radio, RotateCcw, Timer, Trash2, TriangleAlert, Trophy, X, Zap } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "./button";
-import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, isTruncated, type Correctness, type QualityError } from "./correctness";
+import { correctnessOf, correctnessOfQuality, isTruncated, type Correctness, type QualityError } from "./correctness";
+import { computeWinner, extent, summarize, type MetricKey } from "./stats";
 import "./style.css";
 
 const VERSION = "0.2.0";
@@ -162,44 +163,6 @@ type Run = {
 };
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
 type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null }; runs: Run[] };
-
-type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached";
-
-function median(values: (number | null | undefined)[]): number | null {
-  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (!nums.length) return null;
-  const sorted = [...nums].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-function extent(values: (number | null | undefined)[]): [number, number] | null {
-  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (!nums.length) return null;
-  return [Math.min(...nums), Math.max(...nums)];
-}
-
-type Summary = { model: string; count: number; date: string; stop: string | null; correct: boolean | null; passed: number | null; tests: number | null; quality_error: QualityError | null } & Record<MetricKey, number | null>;
-
-function summarize(group: Run[]): Summary {
-  const last = group[group.length - 1];
-  return {
-    model: group[0]?.model ?? "",
-    count: group.length,
-    date: last?.date ?? "",
-    stop: group.some(run => run.stop === "length") ? "length" : null,
-    correct: last?.quality?.correct ?? null,
-    passed: last?.quality?.passed ?? null,
-    tests: last?.quality?.total ?? null,
-    quality_error: last?.quality?.quality_error ?? null,
-    decode: median(group.map(run => run.decode)),
-    prompt: median(group.map(run => run.prompt)),
-    first: median(group.map(run => run.first)),
-    total: median(group.map(run => run.total)),
-    load: median(group.map(run => run.load)),
-    cached: median(group.map(run => run.cached)),
-  };
-}
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: "no-store" });
@@ -408,32 +371,7 @@ function App() {
     row[lastModels[1]] = score(b, a, m.lowerIsBetter);
     return row;
   });
-  const winnerInfo = (() => {
-    const wins: Record<string, number> = {};
-    lastModels.forEach(m => wins[m] = 0);
-    let counted = 0;
-    barMetrics.forEach(m => {
-      const a = summaryByModel.get(lastModels[0])?.[m.key] ?? null;
-      const b = summaryByModel.get(lastModels[1])?.[m.key] ?? null;
-      if (typeof a !== "number" || typeof b !== "number" || a === b) return;
-      counted++;
-      const best = m.lowerIsBetter ? Math.min(a, b) : Math.max(a, b);
-      wins[a === best ? lastModels[0] : lastModels[1]]++;
-    });
-    const aCorrect = summaryByModel.get(lastModels[0]);
-    const bCorrect = summaryByModel.get(lastModels[1]);
-    if (aCorrect && bCorrect && hasCorrectness(aCorrect) && hasCorrectness(bCorrect)) {
-      const sa = correctnessScore(aCorrect);
-      const sb = correctnessScore(bCorrect);
-      if (sa !== sb) {
-        counted++;
-        wins[sa > sb ? lastModels[0] : lastModels[1]]++;
-      }
-    }
-    const sorted = [...lastModels].sort((x, y) => wins[y] - wins[x]);
-    const winner = lastModels.length > 1 && wins[sorted[0]] > wins[sorted[1]] ? sorted[0] : null;
-    return { winner, winCount: winner ? wins[winner] : 0, metricCount: counted };
-  })();
+  const winnerInfo = computeWinner(lastModels, summaryByModel, barMetrics);
 
   return <>
     <header className="top"><div className="wrap toprow">
