@@ -84,6 +84,18 @@ uv run --no-project --python 3.12 server.py
 
 Per eseguire il server senza aprire il browser, aggiungi `--no-browser`.
 
+### Test / Tests
+
+Dalla radice del repository / From the repository root:
+
+| Suite | Comando / Command | Descrizione / Description |
+| --- | --- | --- |
+| Backend | `uv run --no-project --python 3.12 test_server.py` | Convalida, benchmark e salvataggio/storico / Validation, benchmark and save/history |
+| Frontend | `cd frontend` → `npm test` | Helper di correttezza, troncamento e selezione modelli / Correctness, truncation and model-selection helpers |
+| Setup | `powershell -NoProfile -ExecutionPolicy Bypass -File test_setup.ps1` | Script Setup-Tokoflux.ps1/.cmd, senza rete e non distruttivo / Setup-Tokoflux.ps1/.cmd, offline and non-destructive |
+
+Il test del frontend richiede `npm ci` (vedi sopra) e un Node recente: 23.6+, oppure 22.6+ con `--experimental-strip-types`. / The frontend test needs `npm ci` (see above) and a recent Node: 23.6+, or 22.6+ with `--experimental-strip-types`.
+
 ## Licenza / License
 
 [MIT](LICENSE) © 2026 Rosario Moscato
