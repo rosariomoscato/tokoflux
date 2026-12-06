@@ -309,6 +309,7 @@ function App() {
     ? runs.filter(run => run.session === firstSession.session).sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
     : runs[0] ? [runs[0]] : [];
   const lastModels = [...new Set(latestSession.map(run => run.model))];
+  const latestMode = latestSession[0]?.mode;
   const selectedLatest = lastModels.includes(latestModel) ? latestModel : lastModels[0] ?? "";
   const selectedGroup = latestSession.filter(run => run.model === selectedLatest);
   const summaryByModel = new Map(lastModels.map(model => [model, summarize(latestSession.filter(run => run.model === model))]));
@@ -373,13 +374,9 @@ function App() {
     setStopped(true);
     try { await api("/api/shutdown", { method: "POST" }); } catch { /* already gone */ }
   }
-  const compareModels = [modelA, modelB].filter(Boolean).map(model => {
-    const group = latestSession.filter(run => run.model === model && run.mode === mode);
-    const source = group.length ? group : (() => {
-      const single = bench.runs.find(run => run.model === model && run.mode === mode);
-      return single ? [single] : [];
-    })();
-    return { model, summary: summarize(source) };
+  const compareModels = lastModels.map(model => {
+    const summary = summaryByModel.get(model) ?? summarize([]);
+    return { model, summary };
   });
   const metrics = [
     { icon: Radio, label: t.prompt, value: selectedSummary.prompt, unit: t.units, spread: spread("prompt"), digits: 1 },
@@ -593,7 +590,7 @@ function App() {
             bench.job.status === "complete" ? <span>{t.done}</span> : null}
         </div>
         {compareModels.length > 0 && <div className="comparison">
-          <h3>{t.comparison} <span>· {t[mode]}</span></h3>
+          <h3>{t.comparison}{latestMode ? <span> · {t[latestMode]}</span> : null}</h3>
           <div className="compare-grid">{compareModels.map(({ model, summary }) => {
             const quality = correctnessOf(summary);
             return <article key={model}>
