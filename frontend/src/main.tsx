@@ -29,7 +29,7 @@ const strings = {
     coldHelp: "Scarica dalla memoria ogni modello selezionato prima della relativa prova.",
     done: "Prova completata", error: "Prova interrotta. Controlla che Ollama sia attivo e riprova.",
     history: "Storico", empty: "Esegui la prima prova per vedere i risultati.", trend: "Andamento generazione",
-    comparison: "Confronto", date: "Data", model: "Modello", load: "Caricamento", cached: "Token del prompt in cache",
+    comparison: "Confronto", date: "Data", model: "Modello", load: "Tempo di caricamento", cached: "Token del prompt in cache",
     tokens: "token", units: "tok/s", failed: "Impossibile leggere i dati del Monitor.",
     limit: "Limite di generazione raggiunto", limitShort: "Limite raggiunto", noModels: "Nessun modello disponibile",
     spread: "min–max", repeats: "{n} ripetizioni",
@@ -163,7 +163,7 @@ type Run = {
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
 type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null }; runs: Run[] };
 
-type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached";
+type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached" | "gpu" | "context";
 
 function median(values: (number | null | undefined)[]): number | null {
   const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
@@ -198,6 +198,8 @@ function summarize(group: Run[]): Summary {
     total: median(group.map(run => run.total)),
     load: median(group.map(run => run.load)),
     cached: median(group.map(run => run.cached)),
+    gpu: median(group.map(run => run.gpu)),
+    context: median(group.map(run => run.context)),
   };
 }
 
@@ -601,7 +603,8 @@ function App() {
               <dl>{[
                 [t.decode, summary.decode, t.units], [t.prompt, summary.prompt, t.units], [t.first, summary.first, "s"],
                 [t.total, summary.total, "s"], [t.load, summary.load, "s"], [t.cached, summary.cached, ""],
-              ].map(([label, value, unit]) => <div key={String(label)}><dt>{label}</dt><dd>{format(value as number | null, label === t.cached ? 0 : 1)} {unit}</dd></div>)}</dl>
+                [t.gpu, summary.gpu, "%"], [t.context, summary.context, ""],
+              ].map(([label, value, unit]) => <div key={String(label)}><dt>{label}</dt><dd>{format(value as number | null, label === t.cached || label === t.gpu || label === t.context ? 0 : 1)} {unit}</dd></div>)}</dl>
               {quality && !isTruncated(summary) && <div className="quality-line"><span>{t.quality}</span><CorrectnessBadge value={quality} texts={t} /></div>}
               {isTruncated(summary) && <small className="error">{t.limit}</small>}
             </article>;
@@ -625,12 +628,13 @@ function App() {
           </div>
         </div>
         {bench.runs.length ? <div className="scroll"><table>
-          <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.load, t.cached, t.gpu, t.context, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
           <tbody>{bench.runs.map((r, i) => {
             const quality = correctnessOfQuality(r.quality);
             const truncated = isTruncated(r);
             return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
               <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
+              <td>{format(r.load)} s</td><td>{format(r.cached, 0)}</td><td>{format(r.gpu, 0)}%</td><td>{format(r.context, 0)}</td>
               <td><span className="cell-quality">{!truncated && (quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>)}{truncated && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}</span></td></tr>;
           })}</tbody>
         </table></div> : <p>{t.empty}</p>}
