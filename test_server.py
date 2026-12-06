@@ -396,6 +396,7 @@ class TestMerge(unittest.TestCase):
         self.assertEqual(result["passed"], 4)
         self.assertEqual(result["total"], 4)
         self.assertIsNone(result["quality_error"])
+        self.assertIsInstance(result["confined"], bool)
 
     def test_deliberately_failing_sample(self):
         result = server.run_tests_sandboxed(self.FAILING)
@@ -489,6 +490,7 @@ class ConfinementWarningTests(unittest.TestCase):
         self.assertTrue(result["correct"], result)
         self.assertEqual(result["passed"], 4)
         self.assertIsNone(result["quality_error"])
+        self.assertIs(result["confined"], False)
         warn.assert_called_once()
 
     def test_assign_success_is_silent(self):
@@ -497,7 +499,17 @@ class ConfinementWarningTests(unittest.TestCase):
                 mock.patch.object(server, "_warn_unconfined") as warn:
             result = server.run_tests_sandboxed(SandboxTests.PASSING)
         self.assertTrue(result["correct"], result)
+        self.assertIs(result["confined"], True)
         warn.assert_not_called()
+
+    def test_unconfined_when_no_job(self):
+        # `_confine_process` returns None on non-Windows and when the Job Object
+        # cannot be created/configured; the run proceeds but is not confined.
+        with mock.patch.object(server, "_confine_process", return_value=None), \
+                mock.patch.object(server, "_warn_unconfined") as warn:
+            result = server.run_tests_sandboxed(SandboxTests.PASSING)
+        self.assertTrue(result["correct"], result)
+        self.assertIs(result["confined"], False)
 
 
 class CorrectnessPersistenceTests(unittest.TestCase):
@@ -521,7 +533,7 @@ class CorrectnessPersistenceTests(unittest.TestCase):
     def _run_with(self, text):
         server.save = lambda run, session, position: self.saved.append(run)
         server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
-            {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+            {"correct": True, "passed": 4, "total": 4, "quality_error": None, "confined": False})
 
         def fake_ollama_json(path, data=None, timeout=5):
             return {"models": []} if path == "/api/ps" else {}
@@ -548,9 +560,11 @@ class CorrectnessPersistenceTests(unittest.TestCase):
         self.assertIn("passed", quality)
         self.assertIn("total", quality)
         self.assertIn("quality_error", quality)
+        self.assertIn("confined", quality)
         self.assertIs(quality["correct"], True)
         self.assertEqual(quality["passed"], 4)
         self.assertEqual(quality["total"], 4)
+        self.assertIs(quality["confined"], False)
 
     def test_generated_text_is_not_persisted(self):
         self._run_with("SECRET-GENERATED-TEXT-12345")
