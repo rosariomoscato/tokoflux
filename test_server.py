@@ -1,8 +1,11 @@
 """Tests for the Tokoflux server (stdlib unittest, no external dependencies)."""
 import json
 import os
+import tempfile
 import threading
 import unittest
+from contextlib import closing
+from pathlib import Path
 from unittest import mock
 from functools import partial
 from http.server import ThreadingHTTPServer
@@ -756,6 +759,75 @@ class TruncatedRunTests(unittest.TestCase):
         self.assertEqual(self.saved[0]["quality"],
                          {"correct": None, "passed": None, "total": None,
                           "quality_error": "syntax"})
+
+
+class PersistenceTests(unittest.TestCase):
+    """The real SQLite persistence layer, against a temporary database.
+
+    server.connect/save/history/clear_history all route through the module-level
+    ``server.DB`` path, so patching it redirects every call to a temp file and
+    never touches the user's real history under %LOCALAPPDATA%\\Tokoflux.
+    """
+
+    def setUp(self):
+        self._db = server.DB
+        self._tmp = tempfile.TemporaryDirectory()
+        server.DB = Path(self._tmp.name) / "history.sqlite3"
+
+    def tearDown(self):
+        server.DB = self._db
+        self._tmp.cleanup()
+
+    def _init(self):
+        """Create the runs table and migrate it, mirroring server.main()."""
+        with closing(server.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS runs "
+                       "(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            server.migrate(db)
+
+    @staticmethod
+    def _columns(db):
+        return {row[1] for row in db.execute("PRAGMA table_info(runs)")}
+
+    def test_save_history_round_trip(self):
+        self._init()
+        run = {
+            "date": "2026-01-01T00:00:00+00:00",
+            "model": "m1",
+            "mode": "warm",
+            "first": 0.5,
+            "total": 2.0,
+            "tokens": 300,
+            "quality": {"correct": True, "passed": 4, "total": 4, "quality_error": None},
+        }
+        server.save(run, "session-1", 3)
+        rows = server.history()
+        self.assertEqual(len(rows), 1)
+        saved = rows[0]
+        for key, value in run.items():
+            self.assertEqual(saved[key], value, f"payload field {key!r} lost fidelity")
+        self.assertEqual(saved["session"], "session-1")
+        self.assertEqual(saved["position"], 3)
+        self.assertIsInstance(saved["id"], int)
+
+    def test_migrate_adds_columns_and_is_idempotent(self):
+        with closing(server.connect()) as db, db:
+            db.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            server.migrate(db)
+            columns = self._columns(db)
+            self.assertIn("session", columns)
+            self.assertIn("position", columns)
+            # Running it again must not raise or add a duplicate column.
+            server.migrate(db)
+            self.assertEqual(self._columns(db), columns)
+
+    def test_clear_history_empties_table(self):
+        self._init()
+        server.save({"model": "m1", "total": 1.0}, "s1", 0)
+        server.save({"model": "m2", "total": 2.0}, "s2", 1)
+        self.assertEqual(len(server.history()), 2)
+        server.clear_history()
+        self.assertEqual(server.history(), [])
 
 
 if __name__ == "__main__":
