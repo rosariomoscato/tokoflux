@@ -49,8 +49,12 @@ test("correctnessOfQuality maps a run's `total` onto `tests`", () => {
 
 test("correctnessScore orders pass > fail > unknown", () => {
   assert.equal(correctnessScore({ correct: true }), 100);
-  assert.equal(correctnessScore({ correct: false }), 50);
+  assert.equal(correctnessScore({ correct: false, passed: 1, tests: 4 }), 25);
   assert.equal(correctnessScore({ correct: null }), 0);
+});
+
+test("correctnessScore falls back to 50 for a failure with no pass ratio", () => {
+  assert.equal(correctnessScore({ correct: false }), 50);
 });
 
 test("hasCorrectness is true only when some quality signal exists", () => {
