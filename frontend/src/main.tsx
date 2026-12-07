@@ -4,6 +4,7 @@ import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "./button";
 import { correctnessOf, correctnessOfQuality, correctnessScore, hasCorrectness, isTruncated, type Correctness, type QualityError } from "./correctness";
+import { benchErrorMessageKey } from "./errors";
 import "./style.css";
 
 const VERSION = "0.2.0";
@@ -28,6 +29,10 @@ const strings = {
     warmHelp: "Precarica il modello prima della misura. Ollama può riusare i token in cache.",
     coldHelp: "Scarica dalla memoria ogni modello selezionato prima della relativa prova.",
     done: "Prova completata", error: "Prova interrotta. Controlla che Ollama sia attivo e riprova.",
+    errorModelMissing: "Il modello selezionato non è più installato. Reinstallalo e riprova.",
+    errorAlreadyRunning: "È già in corso una prova. Attendi che finisca.",
+    errorOllamaOffline: "Ollama non è in esecuzione. Avvialo e riprova.",
+    errorInvalidSelection: "Impostazioni della prova non valide. Controlla i modelli e le opzioni.",
     history: "Storico", empty: "Esegui la prima prova per vedere i risultati.", trend: "Andamento generazione",
     comparison: "Confronto", date: "Data", model: "Modello", load: "Caricamento", cached: "Token del prompt in cache",
     tokens: "token", units: "tok/s", failed: "Impossibile leggere i dati del Monitor.",
@@ -95,6 +100,10 @@ const strings = {
     warmHelp: "Preloads the model before timing. Ollama may reuse cached tokens.",
     coldHelp: "Unloads each selected model from memory before its run.",
     done: "Benchmark complete", error: "Benchmark interrupted. Check that Ollama is running and try again.",
+    errorModelMissing: "The selected model is no longer installed. Reinstall it and try again.",
+    errorAlreadyRunning: "A benchmark is already running. Wait for it to finish.",
+    errorOllamaOffline: "Ollama is not running. Start Ollama and try again.",
+    errorInvalidSelection: "Invalid benchmark settings. Check the models and options.",
     history: "History", empty: "Run a benchmark to see results here.", trend: "Generation trend",
     comparison: "Comparison", date: "Date", model: "Model", load: "Load time", cached: "Cached prompt tokens",
     tokens: "tokens", units: "tok/s", failed: "Could not read monitor data.",
@@ -161,7 +170,7 @@ type Run = {
   quality: { correct: boolean | null; passed: number | null; total: number | null; quality_error: QualityError | null } | null;
 };
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
-type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null }; runs: Run[] };
+type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null; error: string | null }; runs: Run[] };
 
 type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached";
 
@@ -203,7 +212,12 @@ function summarize(group: Run[]): Summary {
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: "no-store" });
-  if (!response.ok) throw new Error(String(response.status));
+  if (!response.ok) {
+    const code = await response.json()
+      .then((body) => (typeof body?.error === "string" ? body.error : null))
+      .catch(() => null);
+    throw new Error(code ?? String(response.status));
+  }
   return response.json();
 }
 
@@ -222,13 +236,13 @@ function App() {
     return saved === "light" || saved === "dark" ? saved : "system";
   });
   const [status, setStatus] = useState<Status>();
-  const [bench, setBench] = useState<Bench>({ job: { status: "idle", model: null }, runs: [] });
+  const [bench, setBench] = useState<Bench>({ job: { status: "idle", model: null, error: null }, runs: [] });
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("warm");
   const [starting, setStarting] = useState(false);
   const [readError, setReadError] = useState(false);
-  const [launchError, setLaunchError] = useState(false);
+  const [launchError, setLaunchError] = useState<string | null>(null);
   const [latestModel, setLatestModel] = useState("");
   const [compare, setCompare] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
@@ -331,13 +345,13 @@ function App() {
   }
   async function start() {
     setStarting(true);
-    setLaunchError(false);
+    setLaunchError(null);
     try {
       await persistPrompt(prompt);
       await api("/api/benchmarks", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ models: [modelA, modelB].filter(Boolean), mode, context, repeats }) });
       setBench(await api<Bench>("/api/benchmarks"));
-    } catch { setLaunchError(true); }
+    } catch (error) { setLaunchError(error instanceof Error ? error.message : String(error)); }
     finally { setStarting(false); }
   }
   async function copy(text: string, setFlag: (value: boolean) => void) {
@@ -589,7 +603,7 @@ function App() {
         </div>
         <div className="feedback" aria-live="polite">
           {busy ? <span>{t.running}{bench.job.model && " · " + bench.job.model}</span> :
-            launchError || bench.job.status === "error" ? <span className="error">{t.error}</span> :
+            launchError || bench.job.status === "error" ? <span className="error">{t[benchErrorMessageKey(launchError ?? bench.job.error)]}</span> :
             bench.job.status === "complete" ? <span>{t.done}</span> : null}
         </div>
         {compareModels.length > 0 && <div className="comparison">
