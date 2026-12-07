@@ -39,8 +39,21 @@ export function correctnessOfQuality(q: QualityResult | null): Correctness | nul
     : null;
 }
 
-export function correctnessScore(s: { correct: boolean | null }): number {
-  return s.correct === true ? 100 : s.correct === false ? 50 : 0;
+export function correctnessScore(s: {
+  correct: boolean | null;
+  passed?: number | null;
+  tests?: number | null;
+}): number {
+  if (s.correct === true) return 100;
+  if (s.correct === false) {
+    // A failed run is scored by its pass ratio so a partial pass (e.g. 3/4)
+    // ranks above a complete failure (0/4), matching the badge the user sees.
+    if (typeof s.passed === "number" && typeof s.tests === "number" && s.tests > 0) {
+      return Math.round((s.passed / s.tests) * 100);
+    }
+    return 50;
+  }
+  return 0;
 }
 
 export function hasCorrectness(s: {
