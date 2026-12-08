@@ -1,0 +1,22 @@
+Rendered Help drawer, "How to read the metrics" / "Come leggere le metriche" list
+(from the accessibility snapshot of the built app served by server.py)
+
+IT (Come leggere le metriche)
+- Velocità di generazione (tok/s): token prodotti al secondo.
+- Lettura del prompt (tok/s): velocità con cui il modello elabora il prompt.
+- Tempo al primo token: primo frammento di risposta o ragionamento ricevuto in streaming.
+- Tempo totale: misurato dal server Tokoflux.
+- Tempo di caricamento (s): tempo che Ollama impiega a caricare il modello durante la prova cronometrata. Con «A caldo» è circa 0 perché il modello è già in memoria; con «A freddo» riflette il caricamento da disco.
+- Token del prompt in cache: token del prompt che Ollama ha riutilizzato dalla sua cache invece di rielaborarli. Un valore alto indica un prompt in gran parte già in cache.
+- Quota del modello sulla GPU: memoria del modello allocata sulla GPU secondo Ollama. «100% GPU» indica dove è caricato il modello, non il carico della GPU.
+- Mediana e ripetizioni: ogni prova ripete la misura (1–5 ripetizioni, predefinito 3, scelto nel pannello Benchmark) e mostra la mediana con l'intervallo min–max.
+
+EN (How to read the metrics)
+- Generation speed (tok/s): tokens produced per second.
+- Prompt processing (tok/s): how fast the model processes the prompt.
+- Time to first token: first response or reasoning chunk received in streaming.
+- Total time: measured by the Tokoflux server.
+- Load time (s): time Ollama takes to load the model during the timed run. In Warm mode it is ~0 because the model is already in memory; in Cold mode it reflects loading from disk.
+- Cached prompt tokens: prompt tokens Ollama reused from its prompt cache instead of evaluating them again. A high value means most of the prompt was already cached.
+- Model share on GPU: model memory allocated on the GPU according to Ollama. "100% GPU" means where the model is loaded, not GPU load.
+- Median and repeats: each run repeats the measurement (1–5 repeats, default 3, chosen in the Benchmark panel) and shows the median with the min–max spread.
