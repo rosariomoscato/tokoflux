@@ -74,6 +74,8 @@ Extract the ZIP, start Ollama, then double-click **Avvia-Tokoflux.cmd** (or run 
 
 Python 3.12, SQLite, React, TypeScript, Vite, Tailwind, shadcn/ui button and Recharts.
 
+La versione è dichiarata in quattro punti — `server.py` (`VERSION`), `frontend/src/main.tsx` (`VERSION`), `frontend/package.json` (`version`) e il titolo di questo README — e va aggiornata in ognuno di essi. / The version lives in four places — `server.py` (`VERSION`), `frontend/src/main.tsx` (`VERSION`), `frontend/package.json` (`version`) and this README's title — and must be bumped in all of them together.
+
 ```powershell
 cd frontend
 npm ci
