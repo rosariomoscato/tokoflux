@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Activity, ArrowRightLeft, ChartNoAxesCombined, Check, ChevronDown, Code2, Copy, Cpu, FlaskConical, Gauge, HelpCircle, History, Languages, Monitor, Play, Power, Radio, RotateCcw, Timer, Trash2, TriangleAlert, Trophy, X, Zap } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -248,6 +248,9 @@ function App() {
   const [confirmShutdown, setConfirmShutdown] = useState(false);
   const [stopped, setStopped] = useState(false);
   const [busyMaintain, setBusyMaintain] = useState(false);
+  const helpButtonRef = useRef<HTMLButtonElement>(null);
+  const helpCloseRef = useRef<HTMLButtonElement>(null);
+  const helpOpenerRef = useRef<HTMLElement | null>(null);
   const t = strings[lang];
   const format = (n: number | null | undefined, digits = 1) =>
     n == null ? "—" : new Intl.NumberFormat(lang, { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n);
@@ -276,6 +279,15 @@ function App() {
   useEffect(() => {
     localStorage.setItem("tokoflux.vramBudget", String(vramBudget));
   }, [vramBudget]);
+  useEffect(() => {
+    if (helpOpen) {
+      helpOpenerRef.current = document.activeElement as HTMLElement | null;
+      helpCloseRef.current?.focus();
+    } else {
+      helpOpenerRef.current?.focus();
+      helpOpenerRef.current = null;
+    }
+  }, [helpOpen]);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -436,10 +448,10 @@ function App() {
   })();
 
   return <>
-    <header className="top"><div className="wrap toprow">
+    <header className="top" inert={helpOpen}><div className="wrap toprow">
       <a className="brand" href="/" aria-label="Tokoflux"><img src="/icon.svg" alt="" /><span>Tokoflux<small>{t.sub}</small></span></a>
       <div className="toolbar">
-        <button type="button" className="switch help-btn" onClick={() => setHelpOpen(true)}><HelpCircle size={16} />{t.help}</button>
+        <button type="button" ref={helpButtonRef} className="switch help-btn" onClick={() => setHelpOpen(true)}><HelpCircle size={16} />{t.help}</button>
         <label className="switch"><Languages size={16} /><span className="sr-only">{t.lang}</span>
           <select value={lang} onChange={(e) => setLang(e.target.value as Language)}><option value="it">IT</option><option value="en">EN</option></select>
         </label>
@@ -451,7 +463,7 @@ function App() {
         <button type="button" className="switch help-btn shutdown-btn" onClick={() => setConfirmShutdown(true)}><Power size={16} />{t.shutdown}</button>
       </div>
     </div></header>
-    <main className="wrap">
+    <main className="wrap" inert={helpOpen}>
       <div className="intro">
         <div><h1>{t.title}<span>.</span></h1><p>{t.desc}</p></div>
         <div className="status" data-online={status?.online ?? false}><i />{readError ? t.failed : status ? status.online ? t.online : t.offline : t.connecting}</div>
@@ -636,15 +648,15 @@ function App() {
         </table></div> : <p>{t.empty}</p>}
       </section>
     </main>
-    <footer className="footer"><div className="wrap footer-row">
+    <footer className="footer" inert={helpOpen}><div className="wrap footer-row">
       <span className="footer-brand">Tokoflux v{VERSION}</span>
       <span className="footer-meta"><a href={AUTHOR_URL} target="_blank" rel="noreferrer">Rosario Moscato</a><span aria-hidden="true">·</span><span>{t.claim}</span></span>
     </div></footer>
     <div className="drawer-backdrop" data-open={helpOpen} onClick={() => setHelpOpen(false)} />
-    <aside className="drawer" data-open={helpOpen} role="dialog" aria-modal="false" aria-label={t.helpTitle} inert={!helpOpen}>
+    <aside className="drawer" data-open={helpOpen} role="dialog" aria-modal="true" aria-label={t.helpTitle} inert={!helpOpen}>
       <div className="drawer-head">
         <h2><HelpCircle size={20} />{t.helpTitle}</h2>
-        <button type="button" onClick={() => setHelpOpen(false)}><X size={18} /><span className="sr-only">{t.close}</span></button>
+        <button type="button" ref={helpCloseRef} onClick={() => setHelpOpen(false)}><X size={18} /><span className="sr-only">{t.close}</span></button>
       </div>
       <div className="drawer-body">
         <section><h3>{t.howToStart}</h3><p>{t.howToStartText}</p></section>
