@@ -264,6 +264,29 @@ class PromptApiTests(unittest.TestCase):
         self.assertEqual(fetched["prompt"], custom)
         self.assertEqual(fetched["default"], server.DEFAULT_PROMPT)
 
+    def test_reset_app_restores_default_prompt(self):
+        custom = "A custom prompt that must not survive a reset."
+        self.post("/api/prompt", {"prompt": custom})
+        self.assertEqual(server.PROMPT, custom)
+        # "Reset app" clears history and resets the prompt, then reloads, which
+        # re-fetches the prompt. It must reset the prompt back to the default.
+        self.post("/api/history/clear", {})
+        status, payload = self.post("/api/prompt/reset", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["prompt"], server.DEFAULT_PROMPT)
+        self.assertEqual(payload["default"], server.DEFAULT_PROMPT)
+        self.assertEqual(server.PROMPT, server.DEFAULT_PROMPT)
+        _, fetched = self.get("/api/prompt")
+        self.assertEqual(fetched["prompt"], server.DEFAULT_PROMPT)
+
+    def test_reset_requires_origin(self):
+        request = Request(f"http://127.0.0.1:{self.port}/api/prompt/reset", data=b"", method="POST")
+        try:
+            with urlopen(request, timeout=5) as response:
+                self.fail("expected 403")
+        except Exception as error:
+            self.assertEqual(getattr(error, "code", None), 403)
+
     def test_post_rejects_empty_prompt(self):
         status, _ = self.post("/api/prompt", {"prompt": ""})
         self.assertEqual(status, 400)

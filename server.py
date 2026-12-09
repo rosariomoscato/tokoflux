@@ -575,6 +575,11 @@ class Handler(SimpleHTTPRequestHandler):
             global PROMPT
             PROMPT = prompt
             return self.json({"prompt": PROMPT})
+        if path == "/api/prompt/reset":
+            if not self.valid_host() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                return self.json({"error": "invalid_origin"}, 403)
+            PROMPT = DEFAULT_PROMPT
+            return self.json({"prompt": PROMPT, "default": DEFAULT_PROMPT})
         if path != "/api/benchmarks":
             return self.json({"error": "not_found"}, 404)
         if not self.valid_host() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
