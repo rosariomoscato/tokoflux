@@ -41,6 +41,7 @@ To set Tokoflux up from GitHub in one command (first install or recovery, e.g. a
 - La **correttezza** esegue i test generati dal modello in un processo Python separato (`python -I`, timeout di 10 s, ambiente minimale, cartella temporanea): ogni prova riporta quanti test passano (es. 4/4) e un esito «corretto / errato / errore». Viene salvato solo l’esito, mai il testo generato. **Attenzione:** non è una sandbox di sicurezza (vedi [Limiti della verifica di correttezza](#limiti-della-verifica-di-correttezza--correctness-check-limits)).
 - La prima versione monitora le richieste di benchmark inviate da Tokoflux.
 - In **Benchmark** puoi incollare un prompt personalizzato (o ripristinare quello predefinito). Un prompt personalizzato viene misurato solo sulla velocità, senza verifica di correttezza; resta in memoria e non viene salvato nello storico.
+- Durante una prova puoi **annullarla**: il pulsante «Esegui prova» diventa «Annulla prova» e interrompe il benchmark al termine della ripetizione in corso, conservando i risultati già salvati. Puoi avviare subito una nuova prova.
 
 ## Limiti della verifica di correttezza / Correctness check limits
 
@@ -68,7 +69,7 @@ The correctness check **is not a security sandbox**. Model-generated code runs o
 
 ## English quick start
 
-Extract the ZIP, start Ollama, then double-click **Avvia-Tokoflux.cmd** (or run **Installa-Tokoflux.cmd** once to get a desktop icon). Keep the launcher window open, or stop Tokoflux anytime with the **Shut down** button in the top-right corner. To uninstall, run **Disinstalla-Tokoflux.cmd**: it removes the desktop icon and, if you confirm, the data (`%LOCALAPPDATA%\Tokoflux`) and the app folder. The included frontend build needs no Node.js at runtime. Select English in the toolbar. You can paste a custom prompt in Benchmark (or reset it to the default): it stays in memory and is never saved to history. Runs are stored locally under `%LOCALAPPDATA%\Tokoflux`. The Edge-installed app still needs the launcher running. To set up from GitHub in one command, run **Setup-Tokoflux.cmd** once: it clones (or updates) the repo into `%USERPROFILE%\Tokoflux`, rebuilds the frontend and launches.
+Extract the ZIP, start Ollama, then double-click **Avvia-Tokoflux.cmd** (or run **Installa-Tokoflux.cmd** once to get a desktop icon). Keep the launcher window open, or stop Tokoflux anytime with the **Shut down** button in the top-right corner. To uninstall, run **Disinstalla-Tokoflux.cmd**: it removes the desktop icon and, if you confirm, the data (`%LOCALAPPDATA%\Tokoflux`) and the app folder. The included frontend build needs no Node.js at runtime. Select English in the toolbar. You can paste a custom prompt in Benchmark (or reset it to the default): it stays in memory and is never saved to history. Runs are stored locally under `%LOCALAPPDATA%\Tokoflux`. While a benchmark runs you can cancel it with the **Cancel run** button: it stops at the next repeat, keeps the results already saved, and lets you start a new run right away. The Edge-installed app still needs the launcher running. To set up from GitHub in one command, run **Setup-Tokoflux.cmd** once: it clones (or updates) the repo into `%USERPROFILE%\Tokoflux`, rebuilds the frontend and launches.
 
 ## Sviluppo / Development
 
