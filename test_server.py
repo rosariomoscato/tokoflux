@@ -228,7 +228,7 @@ class PromptApiTests(unittest.TestCase):
         # Reset the in-memory prompt and job state so tests stay independent.
         server.PROMPT = server.DEFAULT_PROMPT
         with server.LOCK:
-            server.JOB.update(status="idle", model=None, error=None)
+            server.JOB.update(status="idle", model=None, error=None, cancelled=False)
 
     def get(self, path):
         with urlopen(f"http://127.0.0.1:{self.port}{path}", timeout=5) as response:
@@ -337,6 +337,44 @@ class PromptApiTests(unittest.TestCase):
             self.assertEqual(status, 202)
             self.assertTrue(done.wait(timeout=2), "benchmark thread did not run")
             self.assertEqual(captured, ["session prompt"])
+        finally:
+            server.benchmark, server.installed_models = original_benchmark, original_installed
+
+    def test_cancel_endpoint_sets_flag(self):
+        status, payload = self.post("/api/benchmarks/cancel", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"cancelled": True})
+        with server.LOCK:
+            self.assertTrue(server.JOB["cancelled"])
+
+    def test_cancel_endpoint_requires_origin(self):
+        request = Request(f"http://127.0.0.1:{self.port}/api/benchmarks/cancel",
+                          data=b"{}", method="POST",
+                          headers={"Content-Type": "application/json"})
+        try:
+            with urlopen(request, timeout=5) as response:
+                self.fail("expected 403")
+        except Exception as error:
+            self.assertEqual(getattr(error, "code", None), 403)
+
+    def test_benchmark_start_resets_cancelled_flag(self):
+        with server.LOCK:
+            server.JOB["cancelled"] = True
+        done = threading.Event()
+
+        def fake_benchmark(models, mode, session, context, repeats=1, prompt=server.PROMPT):
+            with server.LOCK:
+                server.JOB.update(status="complete", model=None)
+            done.set()
+
+        original_benchmark, original_installed = server.benchmark, server.installed_models
+        server.benchmark, server.installed_models = fake_benchmark, lambda: ["m"]
+        try:
+            status, _ = self.post("/api/benchmarks", {"models": ["m"], "mode": "warm"})
+            self.assertEqual(status, 202)
+            self.assertTrue(done.wait(timeout=2), "benchmark thread did not run")
+            with server.LOCK:
+                self.assertFalse(server.JOB["cancelled"])
         finally:
             server.benchmark, server.installed_models = original_benchmark, original_installed
 
@@ -756,6 +794,93 @@ class TruncatedRunTests(unittest.TestCase):
         self.assertEqual(self.saved[0]["quality"],
                          {"correct": None, "passed": None, "total": None,
                           "quality_error": "syntax"})
+
+
+class CancelTests(unittest.TestCase):
+    """#64: a running benchmark stops at the next repeat/model boundary on cancel."""
+
+    def setUp(self):
+        self._save = server.save
+        self._ollama_json = server.ollama_json
+        self._upstream = server.upstream
+        self._sandbox = server.run_tests_sandboxed
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+        self.saved = []
+
+    def tearDown(self):
+        server.save = self._save
+        server.ollama_json = self._ollama_json
+        server.upstream = self._upstream
+        server.run_tests_sandboxed = self._sandbox
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def _final(self):
+        return {
+            "done": True,
+            "done_reason": "stop",
+            "load_duration": 500_000_000,
+            "prompt_eval_count": 120,
+            "prompt_eval_duration": 300_000_000,
+            "eval_count": 300,
+            "eval_duration": 6_000_000_000,
+            "prompt_eval_cached_count": 0,
+        }
+
+    def _run_cancelling_after_first_repeat(self):
+        """Cancel from inside the first repeat's /api/ps call, mid-benchmark."""
+        final = self._final()
+        self.generate_calls = []
+        self.ps_calls = []
+        self.stream_calls = []
+        server.save = lambda run, session, position: self.saved.append(run)
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            if path == "/api/generate":
+                self.generate_calls.append(path)
+                return {}
+            if path == "/api/ps":
+                self.ps_calls.append(path)
+                with server.LOCK:
+                    server.JOB["cancelled"] = True
+                return {"models": [{"name": "m1", "size": 100, "size_vram": 100,
+                                    "context_length": 8192}]}
+            return {}
+
+        class Response:
+            def __enter__(self):
+                return iter([json.dumps({"response": "x"}).encode(),
+                             json.dumps(final).encode()])
+            def __exit__(self, *exc):
+                return False
+
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: (self.stream_calls.append(path) or Response())
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=3,
+                         prompt=server.DEFAULT_PROMPT)
+
+    def test_cancel_stops_after_current_repeat(self):
+        self._run_cancelling_after_first_repeat()
+        self.assertEqual(len(self.saved), 1, "only the finished repeat is saved")
+        self.assertEqual(len(self.stream_calls), 1, "no further generation after cancel")
+        self.assertEqual(len(self.ps_calls), 1, "no further /api/ps after cancel")
+        self.assertEqual(server.JOB["status"], "cancelled")
+
+    def test_cancel_before_start_runs_nothing(self):
+        with server.LOCK:
+            server.JOB["cancelled"] = True
+        calls = []
+        server.save = lambda run, session, position: self.saved.append(run)
+        server.ollama_json = lambda path, data=None, timeout=5: (calls.append(path) or {})
+        server.upstream = lambda path, data=None, timeout=5: calls.append(path)
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: self.fail(
+            "sandbox must not run on a cancelled benchmark")
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=3,
+                         prompt=server.DEFAULT_PROMPT)
+        self.assertEqual(self.saved, [])
+        self.assertEqual(calls, [])
+        self.assertEqual(server.JOB["status"], "cancelled")
 
 
 if __name__ == "__main__":

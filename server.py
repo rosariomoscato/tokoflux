@@ -115,7 +115,7 @@ result = unittest.TextTestRunner(stream=stream, verbosity=0).run(suite)
 emit({"passed": result.testsRun - len(result.failures) - len(result.errors),
       "total": result.testsRun})
 '''
-JOB = {"status": "idle", "model": None, "error": None}
+JOB = {"status": "idle", "model": None, "error": None, "cancelled": False}
 SERVER = None
 
 
@@ -424,6 +424,8 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
     position = 0
     try:
         for model in models:
+            if JOB.get("cancelled"):
+                break
             with LOCK:
                 JOB.update(model=model)
             request = {"model": model, "options": options, "stream": False}
@@ -437,6 +439,8 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
             generated = ""
             truncated = False
             for _ in range(repeats):
+                if JOB.get("cancelled"):
+                    break
                 start, first, final = perf_counter(), None, None
                 parts = []
                 request.update(prompt=prompt, stream=True, keep_alive="5m")
@@ -494,14 +498,19 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
             # A length-truncated answer is inconclusive, not a correctness failure:
             # skip the sandbox and record no quality verdict so the UI shows only the
             # "limit reached" warning (#31).
+            # `runs` guards the case where the benchmark was cancelled before the
+            # first repeat finished: there is no generated text to check.
             quality = (run_tests_sandboxed(generated)
-                       if (prompt == DEFAULT_PROMPT and not truncated) else None)
+                       if (prompt == DEFAULT_PROMPT and not truncated and runs) else None)
             for run in runs:
                 run["quality"] = quality
                 save(run, session, position)
                 position += 1
         with LOCK:
-            JOB.update(status="complete", model=None)
+            if JOB.get("cancelled"):
+                JOB.update(status="cancelled", model=None)
+            else:
+                JOB.update(status="complete", model=None)
     except Exception as error:
         print(f"Benchmark error: {error}", flush=True)
         with LOCK:
@@ -575,6 +584,12 @@ class Handler(SimpleHTTPRequestHandler):
             global PROMPT
             PROMPT = prompt
             return self.json({"prompt": PROMPT})
+        if path == "/api/benchmarks/cancel":
+            if not self.valid_host() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
+                return self.json({"error": "invalid_origin"}, 403)
+            with LOCK:
+                JOB["cancelled"] = True
+            return self.json({"cancelled": True})
         if path != "/api/benchmarks":
             return self.json({"error": "not_found"}, 404)
         if not self.valid_host() or self.headers.get("Origin") != f"http://{self.headers.get('Host')}":
@@ -599,7 +614,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.json({"error": "ollama_offline"}, 503)
             if not set(models) <= installed:
                 return self.json({"error": "model_missing"}, 400)
-            JOB.update(status="running", model=models[0], error=None)
+            JOB.update(status="running", model=models[0], error=None, cancelled=False)
             Thread(target=benchmark, args=(models, mode, str(uuid.uuid4()), context, repeats, prompt), daemon=True).start()
         return self.json({"accepted": True}, 202)
 
