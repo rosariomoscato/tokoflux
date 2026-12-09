@@ -61,7 +61,7 @@ test("api() falls back to the HTTP status for a non-JSON error body", async () =
 test("Bench's job shape exposes the server's error field", () => {
   assert.match(
     src,
-    /job: \{ status: "idle" \| "running" \| "complete" \| "error"; model: string \| null; error: string \| null \}/,
+    /job: \{ status: "idle" \| "running" \| "complete" \| "error" \| "cancelled"; model: string \| null; error: string \| null \}/,
     "the Bench type must keep the server's job error code",
   );
 });
