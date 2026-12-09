@@ -362,6 +362,7 @@ function App() {
     setBusyMaintain(true);
     try {
       await api("/api/history/clear", { method: "POST" });
+      await api("/api/prompt/reset", { method: "POST" });
     } catch { /* server unreachable */ }
     localStorage.removeItem("tokoflux.lang");
     localStorage.removeItem("tokoflux.theme");
