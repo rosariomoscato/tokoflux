@@ -180,47 +180,6 @@ type Run = {
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
 type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null; error: string | null }; runs: Run[] };
 
-type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached" | "gpu" | "context";
-
-function median(values: (number | null | undefined)[]): number | null {
-  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (!nums.length) return null;
-  const sorted = [...nums].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-function extent(values: (number | null | undefined)[]): [number, number] | null {
-  const nums = values.filter((v): v is number => typeof v === "number" && Number.isFinite(v));
-  if (!nums.length) return null;
-  return [Math.min(...nums), Math.max(...nums)];
-}
-
-type Summary = { model: string; count: number; date: string; stop: string | null; correct: boolean | null; passed: number | null; tests: number | null; quality_error: QualityError | null; confined?: boolean } & Record<MetricKey, number | null>;
-
-function summarize(group: Run[]): Summary {
-  const last = group[group.length - 1];
-  return {
-    model: group[0]?.model ?? "",
-    count: group.length,
-    date: last?.date ?? "",
-    stop: group.some(run => run.stop === "length") ? "length" : null,
-    correct: last?.quality?.correct ?? null,
-    passed: last?.quality?.passed ?? null,
-    tests: last?.quality?.total ?? null,
-    quality_error: last?.quality?.quality_error ?? null,
-    confined: last?.quality?.confined,
-    decode: median(group.map(run => run.decode)),
-    prompt: median(group.map(run => run.prompt)),
-    first: median(group.map(run => run.first)),
-    total: median(group.map(run => run.total)),
-    load: median(group.map(run => run.load)),
-    cached: median(group.map(run => run.cached)),
-    gpu: median(group.map(run => run.gpu)),
-    context: median(group.map(run => run.context)),
-  };
-}
-
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: "no-store" });
   if (!response.ok) {

@@ -37,17 +37,6 @@ test("comparison grid shows gpu and context rows", () => {
   assert.ok(comparisonRows.includes("t.context"), "comparison grid must show the context row");
 });
 
-test("summarize aggregates gpu and context as medians", () => {
-  assert.ok(src.includes("gpu: median(group.map(run => run.gpu))"), "summarize must median-aggregate gpu");
-  assert.ok(src.includes("context: median(group.map(run => run.context))"), "summarize must median-aggregate context");
-});
-
-test("gpu and context are part of the summary metric keys", () => {
-  const line = src.match(/type MetricKey = [^;]+;/);
-  assert.ok(line, "MetricKey type must be present");
-  assert.ok(line[0].includes('"gpu"') && line[0].includes('"context"'), "MetricKey must include gpu and context");
-});
-
 test("the Italian load label is disambiguated from the mode header", () => {
   // `mode` is "Caricamento" (loading mode); the load-time metric must not reuse
   // the same word or the history table shows two identical headers.
