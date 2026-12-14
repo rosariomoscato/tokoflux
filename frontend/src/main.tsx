@@ -25,7 +25,7 @@ const strings = {
     memory: "Memoria del modello", usage: "Quota di memoria, distinta dal carico istantaneo della GPU.",
     benchmark: "Benchmark", benchmarkDesc: "Stesso prompt, fino a due modelli.",
     modelA: "Primo modello", modelB: "Secondo modello", none: "Nessuno", mode: "Caricamento",
-    warm: "A caldo", cold: "A freddo", start: "Esegui prova", running: "Prova in corso",
+    warm: "A caldo", cold: "A freddo", start: "Esegui prova", running: "Prova in corso", cancelRun: "Annulla prova", cancelled: "Prova annullata",
     warmHelp: "Precarica il modello prima della misura. Ollama può riusare i token in cache.",
     coldHelp: "Scarica dalla memoria ogni modello selezionato prima della relativa prova.",
     done: "Prova completata", error: "Prova interrotta. Controlla che Ollama sia attivo e riprova.",
@@ -100,7 +100,7 @@ const strings = {
     memory: "Model memory", usage: "Share of model memory, separate from current GPU utilization.",
     benchmark: "Benchmark", benchmarkDesc: "One prompt, up to two models.",
     modelA: "First model", modelB: "Second model", none: "None", mode: "Loading mode",
-    warm: "Warm", cold: "Cold", start: "Run benchmark", running: "Benchmark running",
+    warm: "Warm", cold: "Cold", start: "Run benchmark", running: "Benchmark running", cancelRun: "Cancel run", cancelled: "Run cancelled",
     warmHelp: "Preloads the model before timing. Ollama may reuse cached tokens.",
     coldHelp: "Unloads each selected model from memory before its run.",
     done: "Benchmark complete", error: "Benchmark interrupted. Check that Ollama is running and try again.",
@@ -178,7 +178,7 @@ type Run = {
   quality: { correct: boolean | null; passed: number | null; total: number | null; quality_error: QualityError | null; confined?: boolean } | null;
 };
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
-type Bench = { job: { status: "idle" | "running" | "complete" | "error"; model: string | null; error: string | null }; runs: Run[] };
+type Bench = { job: { status: "idle" | "running" | "complete" | "error" | "cancelled"; model: string | null; error: string | null }; runs: Run[] };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, cache: "no-store" });
@@ -212,6 +212,7 @@ function App() {
   const [second, setSecond] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("warm");
   const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [readError, setReadError] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [latestModel, setLatestModel] = useState("");
@@ -340,6 +341,14 @@ function App() {
       setBench(await api<Bench>("/api/benchmarks"));
     } catch (error) { setLaunchError(error instanceof Error ? error.message : String(error)); }
     finally { setStarting(false); }
+  }
+  async function cancelBenchmark() {
+    setCancelling(true);
+    try {
+      await api("/api/benchmarks/cancel", { method: "POST" });
+      setBench(await api<Bench>("/api/benchmarks"));
+    } catch { /* server unreachable */ }
+    finally { setCancelling(false); }
   }
   async function copy(text: string, setFlag: (value: boolean) => void) {
     try {
@@ -516,7 +525,8 @@ function App() {
       </div>
       <section className="panel bench">
         <div className="section-head"><div><h2><FlaskConical size={21} />{t.benchmark}</h2><p>{t.benchmarkDesc}</p></div>
-          <Button type="button" disabled={busy || !status?.online || !modelA || !prompt.trim()} onClick={start}>{busy ? <Activity size={17} className="pulse" /> : <Play size={16} fill="currentColor" />}{busy ? t.running : t.start}</Button></div>
+          {bench.job.status === "running" ? <Button type="button" variant="outline" disabled={cancelling} onClick={cancelBenchmark}><X size={16} />{t.cancelRun}</Button> :
+          <Button type="button" disabled={busy || !status?.online || !modelA || !prompt.trim()} onClick={start}>{busy ? <Activity size={17} className="pulse" /> : <Play size={16} fill="currentColor" />}{busy ? t.running : t.start}</Button>}</div>
         <div className="fields">
           <label>{t.modelA}<select value={modelA} disabled={busy || !available.length} onChange={e => setFirst(e.target.value)}>
             {!available.length && <option value="">{t.noModels}</option>}{available.map(m => <option key={m}>{m}</option>)}
@@ -563,6 +573,7 @@ function App() {
         </div>
         <div className="feedback" aria-live="polite">
           {busy ? <span>{t.running}{bench.job.model && " · " + bench.job.model}</span> :
+            bench.job.status === "cancelled" ? <span>{t.cancelled}</span> :
             launchError || bench.job.status === "error" ? <span className="error">{t[benchErrorMessageKey(launchError ?? bench.job.error)]}</span> :
             bench.job.status === "complete" ? <span>{t.done}</span> : null}
         </div>
