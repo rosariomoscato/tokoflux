@@ -31,16 +31,33 @@ La cartella di destinazione è configurabile con il parametro `-Target` di `Setu
 
 To set Tokoflux up from GitHub in one command (first install or recovery, e.g. after wiping the local folder): download the repository from GitHub (ZIP or `git clone`) and extract it, then run **Setup-Tokoflux.cmd** once. It checks for `git`, `node`/`npm` and `uv`, then clones (or `git pull`s) the repo into `%USERPROFILE%\Tokoflux`, rebuilds the frontend and launches Tokoflux. Pass `-Target` to `Setup-Tokoflux.ps1` to choose a different folder; if the folder already exists but is not a Tokoflux repository it stops with a warning and deletes or overwrites nothing.
 
-## Misure
+## Misure / Measures
 
 - I modelli partono in sequenza sullo stesso prompt, con un contesto configurabile (2.048–32.768 token, predefinito 8.192) e un limite di 2.048 token generati. Una prova segnala il raggiungimento del limite nel confronto.
 - Ogni prova ripete la misura **più volte per modello** (predefinito 3, al massimo 5) e mostra la **mediana** con l'intervallo **min–max**: il risultato è più affidabile di un singolo campione. Le singole ripetizioni restano consultabili nello storico.
 - **A caldo** precarica il modello prima di avviare il cronometro. **A freddo** scarica il modello dalla memoria prima della prova; la cache del sistema operativo può comunque conservare dati dell’SSD.
 - Il **primo token** è il primo frammento di risposta o ragionamento ricevuto in streaming. Il **tempo totale** è misurato dal server Tokoflux. I token/s provengono dai conteggi e dai tempi di Ollama. A caldo, la cache del prompt può incidere sulla misura.
 - La **quota del modello sulla GPU** rappresenta la memoria del modello allocata sulla GPU secondo Ollama. Il carico istantaneo della Radeon è una misura diversa.
+- Il **tempo di caricamento** è il tempo impiegato da Ollama a caricare il modello in memoria (`load_duration`), registrato a ogni ripetizione: a caldo è in genere quasi nullo perché il modello è già caricato, a freddo comprende il caricamento dal disco.
+- I **token del prompt in cache** indicano quanti token del prompt Ollama ha riusato dalla cache (`prompt_eval_cached_count`) invece di rivalutarli; sono 0 quando la cache è vuota. Le versioni di Ollama che non espongono questo contatore lasciano il campo vuoto.
+- Il **contesto** è la lunghezza di contesto con cui Ollama ha effettivamente caricato il modello (`context_length` da `/api/ps`); può essere inferiore al valore richiesto se il modello o la GPU impongono un limite.
 - La **correttezza** esegue i test generati dal modello in un processo Python separato (`python -I`, timeout di 10 s, ambiente minimale, cartella temporanea): ogni prova riporta quanti test passano (es. 4/4) e un esito «corretto / errato / errore». Viene salvato solo l’esito, mai il testo generato. **Attenzione:** non è una sandbox di sicurezza (vedi [Limiti della verifica di correttezza](#limiti-della-verifica-di-correttezza--correctness-check-limits)).
-- La prima versione monitora le richieste di benchmark inviate da Tokoflux.
+- Tokoflux esegue le prove in locale tramite Ollama e salva le metriche di ogni ripetizione (velocità, tempi, quota GPU, contesto, token in cache); non conserva il testo generato e non intercetta le richieste fatte da altri programmi.
 - In **Benchmark** puoi incollare un prompt personalizzato (o ripristinare quello predefinito). Un prompt personalizzato viene misurato solo sulla velocità, senza verifica di correttezza; resta in memoria e non viene salvato nello storico.
+
+**English**
+
+- Models run in sequence on the same prompt, with a configurable context (2,048–32,768 tokens, default 8,192) and a 2,048-token generation limit. A run flags when the limit is reached in the comparison.
+- Each run repeats the measurement **several times per model** (3 repeats by default, max 5) and shows the **median** with the **min–max** spread: more reliable than a single sample. Individual repeats remain available in history.
+- **Warm** preloads the model before starting the clock. **Cold** unloads the model from memory before the run; the OS cache may still keep SSD data.
+- **Time to first token** is the first response or reasoning chunk received in streaming. **Total time** is measured by the Tokoflux server. Tokens/s come from Ollama's counts and timings. When warm, the prompt cache can affect the measurement.
+- **Model share on GPU** is the model memory allocated on the GPU according to Ollama. Instantaneous Radeon load is a different measure.
+- **Load time** is how long Ollama takes to load the model into memory (`load_duration`), recorded on every repeat: warm runs are usually near zero because the model is already loaded, while cold runs include loading from disk.
+- **Cached prompt tokens** are how many prompt tokens Ollama reused from cache (`prompt_eval_cached_count`) instead of evaluating them again; they are 0 when the cache is empty. Ollama versions that do not expose this counter leave the field empty.
+- **Context** is the context length with which Ollama actually loaded the model (`context_length` from `/api/ps`); it can differ from the requested value when the model or the GPU caps it.
+- **Correctness** runs the model-generated tests in a separate Python process (`python -I`, 10 s timeout, minimal environment, temp folder): each run reports how many tests pass (e.g. 4/4) and a verdict (correct / wrong / error). Only the verdict is saved, never the generated text. **Warning:** this is not a security sandbox (see [Correctness check limits](#limiti-della-verifica-di-correttezza--correctness-check-limits)).
+- Tokoflux runs benchmarks locally through Ollama and stores each repeat's metrics (speed, timings, GPU share, context, cached tokens); it never keeps the generated text and does not intercept requests made by other programs.
+- In **Benchmark** you can paste a custom prompt (or restore the default). A custom prompt is measured on speed only, with no correctness check; it stays in memory and is not saved to history.
 
 ## Limiti della verifica di correttezza / Correctness check limits
 
