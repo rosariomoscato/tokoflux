@@ -7,7 +7,6 @@ import { correctnessOf, correctnessOfQuality, isTruncated, isUnconfined, type Co
 import { computeWinner, extent, summarize, type MetricKey } from "./stats";
 import "./style.css";
 
-const VERSION = "0.2.0";
 const AUTHOR_URL = "https://rosmoscato.xyz";
 const COLORS = ["var(--plot)", "var(--cyan)"];
 const DEFAULT_CONTEXT = 8192;
@@ -193,6 +192,7 @@ function App() {
     return saved === "light" || saved === "dark" ? saved : "system";
   });
   const [status, setStatus] = useState<Status>();
+  const [version, setVersion] = useState<string | null>(null);
   const [bench, setBench] = useState<Bench>({ job: { status: "idle", model: null }, runs: [] });
   const [first, setFirst] = useState("");
   const [second, setSecond] = useState<string | null>(null);
@@ -243,6 +243,9 @@ function App() {
   }, [theme]);
   useEffect(() => {
     api<{ prompt: string; default: string }>("/api/prompt").then(p => { setPrompt(p.prompt); setDefaultPrompt(p.default); }).catch(() => {});
+  }, []);
+  useEffect(() => {
+    api<{ version: string }>("/api/health").then(h => setVersion(h.version)).catch(() => {});
   }, []);
   useEffect(() => {
     localStorage.setItem("tokoflux.vramBudget", String(vramBudget));
@@ -581,7 +584,7 @@ function App() {
       </section>
     </main>
     <footer className="footer"><div className="wrap footer-row">
-      <span className="footer-brand">Tokoflux v{VERSION}</span>
+      <span className="footer-brand">Tokoflux{version ? ` v${version}` : ""}</span>
       <span className="footer-meta"><a href={AUTHOR_URL} target="_blank" rel="noreferrer">Rosario Moscato</a><span aria-hidden="true">·</span><span>{t.claim}</span></span>
     </div></footer>
     <div className="drawer-backdrop" data-open={helpOpen} onClick={() => setHelpOpen(false)} />
@@ -602,7 +605,7 @@ function App() {
             {copiedHelp ? <Check size={15} /> : <Copy size={15} />}{copiedHelp ? t.copied : t.copy}</Button>
         </section>
         <section><h3>{t.credits}</h3>
-          <p className="credits-line">Tokoflux v{VERSION}</p>
+          <p className="credits-line">Tokoflux{version ? ` v${version}` : ""}</p>
           <p className="credits-line"><a href={AUTHOR_URL} target="_blank" rel="noreferrer">Rosario Moscato</a></p>
           <p className="credits-tech"><span>{t.creditsTech}:</span> Python 3.12 · SQLite · React · TypeScript · Vite · Tailwind · shadcn/ui · Recharts</p>
         </section>
