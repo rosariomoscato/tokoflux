@@ -20,6 +20,8 @@ const run = (overrides = {}) => ({
   total: 5,
   load: 2,
   cached: 123,
+  gpu: null,
+  context: null,
   quality: { correct: null, passed: null, total: null, quality_error: null },
   ...overrides,
 });
@@ -93,6 +95,16 @@ test("summarize collapses repeats to medians and the last run's quality", () => 
   assert.equal(result.cached, 289.5);
 });
 
+test("summarize median-aggregates gpu share and context length", () => {
+  const result = summarize([
+    run({ gpu: 20, context: 2048 }),
+    run({ gpu: 60, context: 8192 }),
+    run({ gpu: 40, context: 4096 }),
+  ]);
+  assert.equal(result.gpu, 40);
+  assert.equal(result.context, 4096);
+});
+
 test("summarize flags an output-limit stop when any repeat was truncated", () => {
   assert.equal(summarize([run(), run({ stop: "length" })]).stop, "length");
   assert.equal(summarize([run(), run({ stop: "stop" })]).stop, null);
@@ -102,7 +114,7 @@ test("summarize returns neutral values for an empty group", () => {
   assert.deepEqual(summarize([]), {
     model: "", count: 0, date: "", stop: null,
     correct: null, passed: null, tests: null, quality_error: null, confined: undefined,
-    decode: null, prompt: null, first: null, total: null, load: null, cached: null,
+    decode: null, prompt: null, first: null, total: null, load: null, cached: null, gpu: null, context: null,
   });
 });
 

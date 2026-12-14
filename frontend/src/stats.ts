@@ -5,7 +5,7 @@
 
 import { correctnessScore, hasCorrectness, type QualityError } from "./correctness.ts";
 
-export type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached";
+export type MetricKey = "decode" | "prompt" | "first" | "total" | "load" | "cached" | "gpu" | "context";
 
 // Structural subset of the UI's `Run` that `summarize` needs. Kept decoupled
 // from the full Run shape (mode/session/position/…) so the UI's Run is
@@ -20,6 +20,8 @@ export type SummarizableRun = {
   total: number | null;
   load: number | null;
   cached: number | null;
+  gpu: number | null;
+  context: number | null;
   quality: { correct: boolean | null; passed: number | null; total: number | null; quality_error: QualityError | null; confined?: boolean } | null;
 };
 
@@ -75,6 +77,8 @@ export function summarize(group: SummarizableRun[]): Summary {
     total: median(group.map(run => run.total)),
     load: median(group.map(run => run.load)),
     cached: median(group.map(run => run.cached)),
+    gpu: median(group.map(run => run.gpu)),
+    context: median(group.map(run => run.context)),
   };
 }
 
