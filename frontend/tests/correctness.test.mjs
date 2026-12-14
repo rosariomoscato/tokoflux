@@ -6,6 +6,7 @@ import {
   correctnessScore,
   hasCorrectness,
   isTruncated,
+  isUnconfined,
 } from "../src/correctness.ts";
 
 test("correctnessOf maps a passing result to a pass badge", () => {
@@ -64,4 +65,11 @@ test("isTruncated is true only for an output-limit stop reason", () => {
   assert.equal(isTruncated({ stop: "stop" }), false);
   assert.equal(isTruncated({ stop: null }), false);
   assert.equal(isTruncated({}), false);
+});
+
+test("isUnconfined is true only when confined is explicitly false", () => {
+  assert.equal(isUnconfined({ confined: false }), true);
+  assert.equal(isUnconfined({ confined: true }), false);
+  assert.equal(isUnconfined({}), false); // old history rows: unknown, not unconfined
+  assert.equal(isUnconfined(null), false); // speed-only run with no quality object
 });
