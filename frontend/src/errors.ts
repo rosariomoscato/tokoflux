@@ -9,7 +9,8 @@ export type BenchErrorCode =
   | "invalid_selection"
   | "ollama_error"
   | "incomplete_response"
-  | "save_failed";
+  | "save_failed"
+  | "invalid_prompt";
 
 export type BenchMessageKey =
   | "errorModelMissing"
@@ -19,6 +20,7 @@ export type BenchMessageKey =
   | "errorOllamaError"
   | "errorIncompleteResponse"
   | "errorSaveFailed"
+  | "errorInvalidPrompt"
   | "error";
 
 const KNOWN_CODES: readonly string[] = [
@@ -29,6 +31,7 @@ const KNOWN_CODES: readonly string[] = [
   "ollama_error",
   "incomplete_response",
   "save_failed",
+  "invalid_prompt",
 ];
 
 // Returns the code when it is one the server distinguishes, else null.
@@ -49,6 +52,7 @@ export function benchErrorMessageKey(code: string | null | undefined): BenchMess
     case "ollama_error": return "errorOllamaError";
     case "incomplete_response": return "errorIncompleteResponse";
     case "save_failed": return "errorSaveFailed";
+    case "invalid_prompt": return "errorInvalidPrompt";
     default: return "error";
   }
 }
