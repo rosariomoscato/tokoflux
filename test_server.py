@@ -478,6 +478,134 @@ class PromptApiTests(unittest.TestCase):
             server.benchmark, server.installed_models = original_benchmark, original_installed
 
 
+class HandlerEndpointTests(unittest.TestCase):
+    """Handler-level coverage for the endpoints and origin/Host checks that were
+    previously untested: /api/health, /api/status (online/offline),
+    /api/shutdown, /api/history/clear, the valid_host rejection of a foreign
+    Host header and the 404 for unknown POST paths."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(server.Handler, directory=str(server.ROOT)))
+        cls.port = cls.httpd.server_port
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def setUp(self):
+        self._db = server.DB
+        self._ollama_models = server.ollama_models
+        self._ollama_json = server.ollama_json
+        self._shutdown_server = server.shutdown_server
+        self._tmp = tempfile.TemporaryDirectory()
+        server.PROMPT = server.DEFAULT_PROMPT
+        with server.LOCK:
+            server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def tearDown(self):
+        server.DB = self._db
+        server.ollama_models = self._ollama_models
+        server.ollama_json = self._ollama_json
+        server.shutdown_server = self._shutdown_server
+        self._tmp.cleanup()
+
+    def request(self, method, path, body=b"", headers=None):
+        request = Request(f"http://127.0.0.1:{self.port}{path}", data=body, method=method,
+                          headers=headers or {})
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, response.read()
+        except Exception as error:  # HTTPError carries the status/body for 4xx.
+            if hasattr(error, "code"):
+                return error.code, error.read()
+            raise
+
+    def get_json(self, path, headers=None):
+        status, body = self.request("GET", path, headers=headers)
+        return status, json.loads(body)
+
+    def post_json(self, path, headers=None):
+        merged = {"Content-Type": "application/json",
+                  "Origin": f"http://127.0.0.1:{self.port}"}
+        merged.update(headers or {})
+        status, body = self.request("POST", path, headers=merged)
+        return status, json.loads(body)
+
+    def test_health_returns_app_and_version(self):
+        status, payload = self.get_json("/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"app": "Tokoflux", "version": server.VERSION})
+
+    def test_status_reports_online_when_ollama_reachable(self):
+        server.ollama_models = lambda: [{"name": "m1", "size": 100}]
+        server.ollama_json = lambda path, data=None, timeout=5: {
+            "models": [{"name": "m1", "size": 100, "size_vram": 50}]}
+        status, payload = self.get_json("/api/status")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["online"])
+        self.assertEqual(payload["models"], [{"name": "m1", "size": 100}])
+        self.assertEqual(payload["running"], [{"name": "m1", "size": 100, "size_vram": 50}])
+
+    def test_status_reports_offline_when_ollama_unreachable(self):
+        server.ollama_models = mock.Mock(side_effect=OSError("offline"))
+        status, payload = self.get_json("/api/status")
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["online"])
+        self.assertEqual(payload["models"], [])
+        self.assertEqual(payload["running"], [])
+
+    def test_shutdown_schedules_server_shutdown(self):
+        called = threading.Event()
+        server.shutdown_server = lambda: called.set()
+        status, payload = self.post_json("/api/shutdown")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"stopping": True})
+        self.assertTrue(called.wait(timeout=2), "shutdown_server was not called")
+
+    def test_shutdown_requires_origin(self):
+        status, body = self.request("POST", "/api/shutdown",
+                                    headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body), {"error": "invalid_origin"})
+
+    def test_history_clear_clears_history(self):
+        server.DB = Path(self._tmp.name) / "history.sqlite3"
+        with closing(server.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS runs "
+                       "(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            server.migrate(db)
+        server.save({"model": "m1", "total": 1.0}, "s1", 0)
+        self.assertEqual(len(server.history()), 1)
+        status, payload = self.post_json("/api/history/clear")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"cleared": True})
+        self.assertEqual(server.history(), [])
+
+    def test_history_clear_requires_origin(self):
+        status, body = self.request("POST", "/api/history/clear",
+                                    headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body), {"error": "invalid_origin"})
+
+    def test_foreign_host_header_is_rejected(self):
+        status, body = self.request("GET", "/api/health",
+                                    headers={"Host": "evil.example.com"})
+        self.assertEqual(status, 403)
+        self.assertNotEqual(body, b'{"error": "invalid_origin"}')
+
+    def test_unknown_post_path_returns_not_found(self):
+        status, body = self.request("POST", "/api/unknown",
+                                    headers={"Content-Type": "application/json",
+                                             "Origin": f"http://127.0.0.1:{self.port}"})
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(body), {"error": "not_found"})
+
+
 class SandboxTests(unittest.TestCase):
     """The runner executes generated unittest cases in a child Python process."""
 
