@@ -54,6 +54,22 @@ class ParseSelectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.parse_selection(data)
 
+    def test_default_repeats_tracks_constant(self):
+        # The default repeats come from DEFAULT_REPEATS, not an inline literal,
+        # so changing the constant changes the default (issue #71).
+        with mock.patch.object(server, "DEFAULT_REPEATS", 2):
+            self.assertEqual(
+                server.parse_selection({"models": ["m1"], "mode": "warm"})["repeats"], 2)
+
+    def test_repeats_bounds_track_constants(self):
+        # The accepted range comes from MIN_REPEATS/MAX_REPEATS, not literals.
+        with mock.patch.object(server, "MAX_REPEATS", 7):
+            self.assertEqual(
+                server.parse_selection({"models": ["m1"], "mode": "warm", "repeats": 7})["repeats"], 7)
+        with mock.patch.object(server, "MIN_REPEATS", 2):
+            with self.assertRaises(ValueError):
+                server.parse_selection({"models": ["m1"], "mode": "warm", "repeats": 1})
+
 
 class BenchmarkTests(unittest.TestCase):
     def setUp(self):
@@ -476,6 +492,45 @@ class PromptApiTests(unittest.TestCase):
                 self.assertFalse(server.JOB["cancelled"])
         finally:
             server.benchmark, server.installed_models = original_benchmark, original_installed
+
+
+class ConfigApiTests(unittest.TestCase):
+    """GET /api/config exposes the benchmark options the frontend builds its
+    context and repeats selectors from (issue #71)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(server.Handler, directory=str(server.ROOT)))
+        cls.port = cls.httpd.server_port
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def test_config_exposes_contexts_and_repeat_bounds(self):
+        with urlopen(f"http://127.0.0.1:{self.port}/api/config", timeout=5) as response:
+            status, payload = response.status, json.load(response)
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {
+            "contexts": list(server.ALLOWED_CONTEXTS),
+            "default_context": server.CONTEXT,
+            "repeat_min": server.MIN_REPEATS,
+            "repeat_max": server.MAX_REPEATS,
+            "default_repeats": server.DEFAULT_REPEATS,
+        })
+
+    def test_config_reads_module_constants_not_literals(self):
+        # server.config() must reflect a change to the constants, so the
+        # frontend and parse_selection stay in sync from this single source.
+        with mock.patch.object(server, "ALLOWED_CONTEXTS", (1024, 2048)), \
+                mock.patch.object(server, "MAX_REPEATS", 9):
+            cfg = server.config()
+            self.assertEqual(cfg["contexts"], [1024, 2048])
+            self.assertEqual(cfg["repeat_max"], 9)
 
 
 class SandboxTests(unittest.TestCase):

@@ -7,14 +7,11 @@ import { correctnessOf, correctnessOfQuality, isTruncated, isUnconfined, type Co
 import { computeWinner, extent, summarize, type MetricKey } from "./stats";
 import { benchErrorMessageKey } from "./errors";
 import { resolveSelection } from "./selection";
+import { FALLBACK_CONFIG, repeatOptions, type ServerConfig } from "./config";
 import "./style.css";
 
 const AUTHOR_URL = "https://rosmoscato.xyz";
 const COLORS = ["var(--plot)", "var(--cyan)"];
-const DEFAULT_CONTEXT = 8192;
-const CONTEXT_OPTIONS = [2048, 4096, 8192, 16384, 32768];
-const DEFAULT_REPEATS = 3;
-const REPEAT_OPTIONS = [1, 2, 3, 4, 5];
 
 const strings = {
   it: {
@@ -224,8 +221,9 @@ function App() {
   const [defaultPrompt, setDefaultPrompt] = useState("");
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedHelp, setCopiedHelp] = useState(false);
-  const [context, setContext] = useState(DEFAULT_CONTEXT);
-  const [repeats, setRepeats] = useState(DEFAULT_REPEATS);
+  const [config, setConfig] = useState<ServerConfig>(FALLBACK_CONFIG);
+  const [context, setContext] = useState(FALLBACK_CONFIG.default_context);
+  const [repeats, setRepeats] = useState(FALLBACK_CONFIG.default_repeats);
   const [vramBudget, setVramBudget] = useState<number>(() => {
     const saved = Number(localStorage.getItem("tokoflux.vramBudget"));
     return Number.isFinite(saved) && saved > 0 ? saved : 24;
@@ -265,6 +263,13 @@ function App() {
   }, []);
   useEffect(() => {
     api<{ version: string }>("/api/health").then(h => setVersion(h.version)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    api<ServerConfig>("/api/config").then(cfg => {
+      setConfig(cfg);
+      setContext(cfg.default_context);
+      setRepeats(cfg.default_repeats);
+    }).catch(() => {});
   }, []);
   useEffect(() => {
     localStorage.setItem("tokoflux.vramBudget", String(vramBudget));
@@ -415,6 +420,8 @@ function App() {
     return row;
   });
   const winnerInfo = computeWinner(lastModels, summaryByModel, barMetrics);
+  const contextOptions = config.contexts;
+  const repeatsOptions = repeatOptions(config);
 
   return <>
     <header className="top" inert={helpOpen}><div className="wrap toprow">
@@ -537,10 +544,10 @@ function App() {
             <option value="warm">{t.warm}</option><option value="cold">{t.cold}</option>
           </select></label>
           <label>{t.contextLabel}<select value={context} disabled={busy} onChange={e => setContext(Number(e.target.value))}>
-            {CONTEXT_OPTIONS.map(c => <option key={c} value={c}>{format(c, 0)}</option>)}
+            {contextOptions.map(c => <option key={c} value={c}>{format(c, 0)}</option>)}
           </select></label>
           <label title={t.repeatsHelp}>{t.repeatsLabel}<select value={repeats} disabled={busy} onChange={e => setRepeats(Number(e.target.value))}>
-            {REPEAT_OPTIONS.map(n => <option key={n} value={n}>{n}</option>)}
+            {repeatsOptions.map(n => <option key={n} value={n}>{n}</option>)}
           </select></label>
         </div>
         {modelB && hasSizes && <div className="vram">
