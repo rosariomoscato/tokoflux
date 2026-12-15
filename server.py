@@ -32,6 +32,9 @@ MAX_PROMPT_LENGTH = 20000
 CONTEXT = 8192
 MAX_TOKENS = 2048
 ALLOWED_CONTEXTS = (2048, 4096, 8192, 16384, 32768)
+MIN_REPEATS = 1
+MAX_REPEATS = 5
+DEFAULT_REPEATS = 3
 OPENER = build_opener(ProxyHandler({}))
 LOCK = Lock()
 SANDBOX_TIMEOUT = 10.0
@@ -412,6 +415,18 @@ def run_tests_sandboxed(code, timeout=SANDBOX_TIMEOUT):
             "confined": confined}
 
 
+def config():
+    """The benchmark options the server accepts, exposed to the frontend so the
+    context and repeats selectors are built from this single source of truth."""
+    return {
+        "contexts": list(ALLOWED_CONTEXTS),
+        "default_context": CONTEXT,
+        "repeat_min": MIN_REPEATS,
+        "repeat_max": MAX_REPEATS,
+        "default_repeats": DEFAULT_REPEATS,
+    }
+
+
 def parse_selection(data):
     """Validate a benchmark request body and return a normalized selection.
 
@@ -420,7 +435,7 @@ def parse_selection(data):
     models = data["models"]
     mode = data["mode"]
     context = data.get("context", CONTEXT)
-    repeats = data.get("repeats", 3)
+    repeats = data.get("repeats", DEFAULT_REPEATS)
     prompt = data.get("prompt")
     prompt = validate_prompt(prompt) if prompt is not None else PROMPT
     if (not isinstance(models, list) or not 1 <= len(models) <= 2
@@ -428,7 +443,7 @@ def parse_selection(data):
             or len(set(models)) != len(models) or mode not in ("warm", "cold")
             or context not in ALLOWED_CONTEXTS
             or not isinstance(repeats, int) or isinstance(repeats, bool)
-            or not 1 <= repeats <= 5):
+            or not MIN_REPEATS <= repeats <= MAX_REPEATS):
         raise ValueError()
     return {"models": models, "mode": mode, "context": context, "repeats": repeats, "prompt": prompt}
 
@@ -586,6 +601,8 @@ class Handler(SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/health":
             return self.json({"app": "Tokoflux", "version": VERSION})
+        if path == "/api/config":
+            return self.json(config())
         if path == "/api/prompt":
             return self.json({"prompt": PROMPT, "default": DEFAULT_PROMPT})
         if path == "/api/status":
