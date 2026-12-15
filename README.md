@@ -92,7 +92,7 @@ Extract the ZIP, start Ollama, then double-click **Avvia-Tokoflux.cmd** (or run 
 
 Python 3.12, SQLite, React, TypeScript, Vite, Tailwind, shadcn/ui button and Recharts.
 
-La versione è dichiarata in quattro punti — `server.py` (`VERSION`), `frontend/src/main.tsx` (`VERSION`), `frontend/package.json` (`version`) e il titolo di questo README — e va aggiornata in ognuno di essi. / The version lives in four places — `server.py` (`VERSION`), `frontend/src/main.tsx` (`VERSION`), `frontend/package.json` (`version`) and this README's title — and must be bumped in all of them together.
+La versione è dichiarata in tre punti — `server.py` (`VERSION`), `frontend/package.json` (`version`) e il titolo di questo README — e va aggiornata in ognuno di essi; il frontend non dichiara una costante propria e mostra la versione fornita dal server tramite `GET /api/health`. / The version lives in three places — `server.py` (`VERSION`), `frontend/package.json` (`version`) and this README's title — and must be bumped in all of them together; the frontend does not declare its own constant and shows the version provided by the server via `GET /api/health`.
 
 ```powershell
 cd frontend
