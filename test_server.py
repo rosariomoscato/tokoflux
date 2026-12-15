@@ -1,6 +1,7 @@
 """Tests for the Tokoflux server (stdlib unittest, no external dependencies)."""
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -531,6 +532,134 @@ class ConfigApiTests(unittest.TestCase):
             cfg = server.config()
             self.assertEqual(cfg["contexts"], [1024, 2048])
             self.assertEqual(cfg["repeat_max"], 9)
+
+
+class HandlerEndpointTests(unittest.TestCase):
+    """Handler-level coverage for the endpoints and origin/Host checks that were
+    previously untested: /api/health, /api/status (online/offline),
+    /api/shutdown, /api/history/clear, the valid_host rejection of a foreign
+    Host header and the 404 for unknown POST paths."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.httpd = ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(server.Handler, directory=str(server.ROOT)))
+        cls.port = cls.httpd.server_port
+        cls.thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+
+    def setUp(self):
+        self._db = server.DB
+        self._ollama_models = server.ollama_models
+        self._ollama_json = server.ollama_json
+        self._shutdown_server = server.shutdown_server
+        self._tmp = tempfile.TemporaryDirectory()
+        server.PROMPT = server.DEFAULT_PROMPT
+        with server.LOCK:
+            server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def tearDown(self):
+        server.DB = self._db
+        server.ollama_models = self._ollama_models
+        server.ollama_json = self._ollama_json
+        server.shutdown_server = self._shutdown_server
+        self._tmp.cleanup()
+
+    def request(self, method, path, body=b"", headers=None):
+        request = Request(f"http://127.0.0.1:{self.port}{path}", data=body, method=method,
+                          headers=headers or {})
+        try:
+            with urlopen(request, timeout=5) as response:
+                return response.status, response.read()
+        except Exception as error:  # HTTPError carries the status/body for 4xx.
+            if hasattr(error, "code"):
+                return error.code, error.read()
+            raise
+
+    def get_json(self, path, headers=None):
+        status, body = self.request("GET", path, headers=headers)
+        return status, json.loads(body)
+
+    def post_json(self, path, headers=None):
+        merged = {"Content-Type": "application/json",
+                  "Origin": f"http://127.0.0.1:{self.port}"}
+        merged.update(headers or {})
+        status, body = self.request("POST", path, headers=merged)
+        return status, json.loads(body)
+
+    def test_health_returns_app_and_version(self):
+        status, payload = self.get_json("/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"app": "Tokoflux", "version": server.VERSION})
+
+    def test_status_reports_online_when_ollama_reachable(self):
+        server.ollama_models = lambda: [{"name": "m1", "size": 100}]
+        server.ollama_json = lambda path, data=None, timeout=5: {
+            "models": [{"name": "m1", "size": 100, "size_vram": 50}]}
+        status, payload = self.get_json("/api/status")
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["online"])
+        self.assertEqual(payload["models"], [{"name": "m1", "size": 100}])
+        self.assertEqual(payload["running"], [{"name": "m1", "size": 100, "size_vram": 50}])
+
+    def test_status_reports_offline_when_ollama_unreachable(self):
+        server.ollama_models = mock.Mock(side_effect=OSError("offline"))
+        status, payload = self.get_json("/api/status")
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["online"])
+        self.assertEqual(payload["models"], [])
+        self.assertEqual(payload["running"], [])
+
+    def test_shutdown_schedules_server_shutdown(self):
+        called = threading.Event()
+        server.shutdown_server = lambda: called.set()
+        status, payload = self.post_json("/api/shutdown")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"stopping": True})
+        self.assertTrue(called.wait(timeout=2), "shutdown_server was not called")
+
+    def test_shutdown_requires_origin(self):
+        status, body = self.request("POST", "/api/shutdown",
+                                    headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body), {"error": "invalid_origin"})
+
+    def test_history_clear_clears_history(self):
+        server.DB = Path(self._tmp.name) / "history.sqlite3"
+        with closing(server.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS runs "
+                       "(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            server.migrate(db)
+        server.save({"model": "m1", "total": 1.0}, "s1", 0)
+        self.assertEqual(len(server.history()), 1)
+        status, payload = self.post_json("/api/history/clear")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, {"cleared": True})
+        self.assertEqual(server.history(), [])
+
+    def test_history_clear_requires_origin(self):
+        status, body = self.request("POST", "/api/history/clear",
+                                    headers={"Content-Type": "application/json"})
+        self.assertEqual(status, 403)
+        self.assertEqual(json.loads(body), {"error": "invalid_origin"})
+
+    def test_foreign_host_header_is_rejected(self):
+        status, body = self.request("GET", "/api/health",
+                                    headers={"Host": "evil.example.com"})
+        self.assertEqual(status, 403)
+        self.assertNotEqual(body, b'{"error": "invalid_origin"}')
+
+    def test_unknown_post_path_returns_not_found(self):
+        status, body = self.request("POST", "/api/unknown",
+                                    headers={"Content-Type": "application/json",
+                                             "Origin": f"http://127.0.0.1:{self.port}"})
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(body), {"error": "not_found"})
 
 
 class SandboxTests(unittest.TestCase):
@@ -1118,6 +1247,117 @@ class CancelTests(unittest.TestCase):
         self.assertEqual(self.saved, [])
         self.assertEqual(calls, [])
         self.assertEqual(server.JOB["status"], "cancelled")
+
+
+class BenchmarkFailureTests(unittest.TestCase):
+    """#70: a mid-run failure must record a specific, stable reason in JOB["error"]
+    instead of the generic "benchmark_failed" the user cannot act on."""
+
+    def setUp(self):
+        self._save = server.save
+        self._ollama_json = server.ollama_json
+        self._upstream = server.upstream
+        self._sandbox = server.run_tests_sandboxed
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def tearDown(self):
+        server.save = self._save
+        server.ollama_json = self._ollama_json
+        server.upstream = self._upstream
+        server.run_tests_sandboxed = self._sandbox
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def _final(self):
+        return {
+            "done": True,
+            "done_reason": "stop",
+            "load_duration": 500_000_000,
+            "prompt_eval_count": 120,
+            "prompt_eval_duration": 300_000_000,
+            "eval_count": 300,
+            "eval_duration": 6_000_000_000,
+            "prompt_eval_cached_count": 0,
+        }
+
+    def _patch_stream(self, stream_lines, ps_models=True):
+        """Patch save/sandbox/ollama_json/upstream so the timed run streams the
+        given lines (each a JSON packet)."""
+        final = self._final()
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            if path == "/api/ps":
+                return {"models": [{"name": "m1", "size": 100, "size_vram": 100,
+                                    "context_length": 8192}]}
+            return {}
+
+        class Response:
+            def __init__(self, lines):
+                self._lines = lines
+
+            def __enter__(self):
+                return iter(self._lines)
+
+            def __exit__(self, *exc):
+                return False
+
+        server.save = lambda run, session, position: None
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: Response(stream_lines)
+        return final
+
+    def test_save_failure_records_save_failed(self):
+        self._patch_stream([json.dumps({"response": "x"}).encode(),
+                            json.dumps(self._final()).encode()])
+        server.save = lambda run, session, position: (_ for _ in ()).throw(
+            sqlite3.Error("database is locked"))
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "save_failed")
+
+    def test_incomplete_response_records_incomplete_response(self):
+        # No `done` packet: the streaming response ends without a final packet.
+        self._patch_stream([json.dumps({"response": "x"}).encode()])
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "incomplete_response")
+
+    def test_ollama_connection_error_records_ollama_error(self):
+        self._patch_stream([])
+
+        def failing_upstream(path, data=None, timeout=5):
+            raise OSError("connection reset by Ollama mid-run")
+
+        server.upstream = failing_upstream
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "ollama_error")
+
+    def test_unknown_exception_still_records_benchmark_failed(self):
+        self._patch_stream([])
+
+        def failing_upstream(path, data=None, timeout=5):
+            raise RuntimeError("something unexpected")
+
+        server.upstream = failing_upstream
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "benchmark_failed")
+
+    def test_bench_error_code_mapping(self):
+        self.assertEqual(server.bench_error_code(sqlite3.Error("locked")), "save_failed")
+        self.assertEqual(
+            server.bench_error_code(json.JSONDecodeError("bad", "x", 0)),
+            "incomplete_response")
+        self.assertEqual(
+            server.bench_error_code(ValueError("Incomplete Ollama response")),
+            "incomplete_response")
+        self.assertEqual(server.bench_error_code(ValueError("model not found")),
+                         "ollama_error")
+        self.assertEqual(server.bench_error_code(OSError("reset")), "ollama_error")
+        self.assertEqual(server.bench_error_code(RuntimeError("unexpected")),
+                         "benchmark_failed")
 
 
 if __name__ == "__main__":

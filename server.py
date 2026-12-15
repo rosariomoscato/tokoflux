@@ -448,6 +448,29 @@ def parse_selection(data):
     return {"models": models, "mode": mode, "context": context, "repeats": repeats, "prompt": prompt}
 
 
+def bench_error_code(error):
+    """Map a mid-run benchmark exception to a short, stable, safe error code.
+
+    The code is the only thing persisted in JOB (and shown to the user); the raw
+    exception message — which may contain model output or stack details — is only
+    printed to the server console, never stored. Unknown exceptions fall back to
+    the generic "benchmark_failed".
+    """
+    if isinstance(error, sqlite3.Error):
+        return "save_failed"
+    # json.JSONDecodeError is a ValueError subclass, so it must be checked first:
+    # a garbled streaming line is an incomplete response, not an Ollama error.
+    if isinstance(error, json.JSONDecodeError):
+        return "incomplete_response"
+    if isinstance(error, ValueError) and str(error) == "Incomplete Ollama response":
+        return "incomplete_response"
+    # OSError (Ollama offline / connection dropped / model unloaded mid-run) and
+    # ValueError raised for an error packet in the streaming response.
+    if isinstance(error, (OSError, ValueError)):
+        return "ollama_error"
+    return "benchmark_failed"
+
+
 def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
     options = {"num_ctx": context, "num_predict": MAX_TOKENS, "temperature": 0}
     position = 0
@@ -550,7 +573,7 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
     except Exception as error:
         print(f"Benchmark error: {error}", flush=True)
         with LOCK:
-            JOB.update(status="error", error="benchmark_failed")
+            JOB.update(status="error", error=bench_error_code(error))
 
 
 class Handler(SimpleHTTPRequestHandler):
