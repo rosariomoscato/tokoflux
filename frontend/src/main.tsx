@@ -8,6 +8,7 @@ import { computeWinner, extent, summarize, type MetricKey } from "./stats";
 import { benchErrorMessageKey } from "./errors";
 import { resolveSelection } from "./selection";
 import { latestSessionGroup } from "./grouping";
+import { splitPrompts } from "./promptSuite";
 import { FALLBACK_CONFIG, repeatOptions, type ServerConfig } from "./config";
 import "./style.css";
 
@@ -64,6 +65,7 @@ const strings = {
     ],
     exactPrompt: "Prompt esatto", promptLangNote: "Il testo resta in inglese in entrambe le lingue.",
     resetPrompt: "Ripristina predefinito", customPromptNote: "Un prompt personalizzato viene misurato solo sulla velocità, senza verifica di correttezza.",
+    promptId: "Prompt #", promptDefault: "predefinito", promptSuiteHint: "Una riga per prompt (fino a {n} prompt). Le righe vuote vengono ignorate.",
     copy: "Copia", copied: "Copiato",
     credits: "Versione e crediti", creditsTech: "Tecnologie",
     showPrompt: "Mostra il prompt", hidePrompt: "Nascondi il prompt",
@@ -143,6 +145,7 @@ const strings = {
     ],
     exactPrompt: "Exact prompt", promptLangNote: "The text stays in English in both languages.",
     resetPrompt: "Reset to default", customPromptNote: "A custom prompt is benchmarked for speed only, with no correctness check.",
+    promptId: "Prompt #", promptDefault: "default", promptSuiteHint: "One prompt per line (up to {n} prompts). Blank lines are ignored.",
     copy: "Copy", copied: "Copied",
     credits: "Version & credits", creditsTech: "Tech stack",
     showPrompt: "Show prompt", hidePrompt: "Hide prompt",
@@ -182,6 +185,7 @@ type Run = {
   date: string; model: string; mode: Mode; first: number | null; total: number; load: number | null;
   prompt: number | null; decode: number | null; cached: number | null; gpu: number | null;
   context: number | null; tokens: number | null; stop: string | null;
+  prompt_id: number | null;
   quality: { correct: boolean | null; passed: number | null; total: number | null; quality_error: QualityError | null; confined?: boolean } | null;
 };
 type Status = { online: boolean; models: { name: string; size: number }[]; running: { name: string; size: number; size_vram?: number; context_length?: number }[] };
@@ -223,6 +227,7 @@ function App() {
   const [readError, setReadError] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [latestModel, setLatestModel] = useState("");
+  const [selectedPrompt, setSelectedPrompt] = useState<number | null>(null);
   const [compare, setCompare] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -318,7 +323,15 @@ function App() {
   const combinedGiB = hasSizes ? (sizeA + sizeB) / 2 ** 30 : 0;
 
   const runs = bench.runs;
-  const { runs: latestSession, models: lastModels } = latestSessionGroup(runs);
+  const { runs: allLatest } = latestSessionGroup(runs);
+  // A benchmark session can now span several prompts (a suite). Segment the
+  // latest session by prompt so the hero, comparison and trend never conflate
+  // results from different prompts; `prompt_id` 0 is the built-in default.
+  const lastPrompts = [...new Set(allLatest.map(run => run.prompt_id ?? 0))];
+  const activePrompt = lastPrompts.includes(selectedPrompt ?? -1) ? selectedPrompt as number : lastPrompts[0] ?? 0;
+  const latestSession = allLatest.filter(run => (run.prompt_id ?? 0) === activePrompt);
+  const lastModels = [...new Set(latestSession.map(run => run.model))];
+  const promptLabel = (id: number) => id === 0 ? t.promptDefault : `#${id}`;
   const latestMode = latestSession[0]?.mode;
   const selectedLatest = lastModels.includes(latestModel) ? latestModel : lastModels[0] ?? "";
   const selectedGroup = latestSession.filter(run => run.model === selectedLatest);
@@ -328,7 +341,7 @@ function App() {
   const spread = (key: MetricKey) => selectedSummary.count > 1 ? extent(selectedGroup.map(run => run[key])) : null;
   const decodeSpread = spread("decode");
 
-  const chart = runs.filter(run => run.model === selectedLatest && run.decode !== null).slice(0, 12).reverse().map(run => ({
+  const chart = runs.filter(run => run.model === selectedLatest && (run.prompt_id ?? 0) === activePrompt && run.decode !== null).slice(0, 12).reverse().map(run => ({
     speed: run.decode, label: date(run.date), model: run.model,
   }));
 
@@ -344,9 +357,19 @@ function App() {
     setStarting(true);
     setLaunchError(null);
     try {
-      await persistPrompt(prompt);
-      await api("/api/benchmarks", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ models: [modelA, modelB].filter(Boolean), mode, context, repeats }) });
+      const prompts = splitPrompts(prompt, config.prompt_max);
+      const base = { models: [modelA, modelB].filter(Boolean), mode, context, repeats };
+      if (prompts.length > 1) {
+        // A suite: send the whole list; the server tags each run with its
+        // 1..N prompt id (speed-only, no correctness check).
+        await api("/api/benchmarks", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...base, prompts }) });
+      } else {
+        // A single prompt: keep the existing path (persist it, then benchmark).
+        await persistPrompt(prompts[0] ?? "");
+        await api("/api/benchmarks", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(base) });
+      }
       setBench(await api<Bench>("/api/benchmarks"));
     } catch (error) { setLaunchError(error instanceof Error ? error.message : String(error)); }
     finally { setStarting(false); }
@@ -454,6 +477,9 @@ function App() {
           <div className="hero-head">
             <span className="eyebrow"><Activity size={17} />{t.latest}</span>
             <div className="hero-controls">
+              {lastPrompts.length > 1 && <label className="switch"><span className="sr-only">{t.promptId}</span>
+                <select value={activePrompt} onChange={(e) => setSelectedPrompt(Number(e.target.value))}>{lastPrompts.map(id => <option key={id} value={id}>{promptLabel(id)}</option>)}</select>
+              </label>}
               {lastModels.length > 1 && <label className="switch"><span className="sr-only">{t.selectModel}</span>
                 <select value={selectedLatest} onChange={(e) => setLatestModel(e.target.value)}>{lastModels.map(m => <option key={m} value={m}>{m}</option>)}</select>
               </label>}
@@ -572,8 +598,9 @@ function App() {
           {promptOpen && <div className="prompt-body">
             <p className="prompt-note">{t.promptLangNote}</p>
             <textarea value={prompt} disabled={busy} rows={6} spellCheck={false} aria-label={t.exactPrompt}
-              maxLength={20000}
+              maxLength={config.prompt_max * 20000}
               onChange={e => setPrompt(e.target.value)} />
+            <p className="prompt-note">{fmt(t.promptSuiteHint, config.prompt_max, 0)}</p>
             <p className="prompt-note">{t.customPromptNote}</p>
             <div className="prompt-actions">
               <Button type="button" variant="outline" disabled={!prompt} onClick={() => copy(prompt, setCopiedPrompt)}>
@@ -590,7 +617,7 @@ function App() {
             bench.job.status === "complete" ? <span>{t.done}</span> : null}
         </div>
         {compareModels.length > 0 && <div className="comparison">
-          <h3>{t.comparison}{latestMode ? <span> · {t[latestMode]}</span> : null}</h3>
+          <h3>{t.comparison}{latestMode ? <span> · {t[latestMode]}</span> : null}{lastPrompts.length > 1 ? <span> · {promptLabel(activePrompt)}</span> : null}</h3>
           <div className="compare-grid">{compareModels.map(({ model, summary }) => {
             const quality = correctnessOf(summary);
             return <article key={model}>
@@ -623,11 +650,11 @@ function App() {
           </div>
         </div>
         {bench.runs.length ? <div className="scroll"><table>
-          <thead><tr>{[t.date, t.model, t.mode, t.prompt, t.decode, t.first, t.total, t.load, t.cached, t.gpu, t.context, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
+          <thead><tr>{[t.date, t.model, t.promptId, t.mode, t.prompt, t.decode, t.first, t.total, t.load, t.cached, t.gpu, t.context, t.quality].map(h => <th scope="col" key={h}>{h}</th>)}</tr></thead>
           <tbody>{bench.runs.map((r, i) => {
             const quality = correctnessOfQuality(r.quality);
             const truncated = isTruncated(r);
-            return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{t[r.mode]}</td>
+            return <tr key={r.id ?? r.date + i}><td>{date(r.date)}</td><td>{r.model}</td><td>{promptLabel(r.prompt_id ?? 0)}</td><td>{t[r.mode]}</td>
               <td>{format(r.prompt)} {t.units}</td><td>{format(r.decode)} {t.units}</td><td>{format(r.first)} s</td><td>{format(r.total)} s</td>
               <td>{format(r.load)} s</td><td>{format(r.cached, 0)}</td><td>{format(r.gpu, 0)}%</td><td>{format(r.context, 0)}</td>
               <td><span className="cell-quality">{!truncated && (quality ? <CorrectnessBadge value={quality} texts={t} /> : <span className="quality quality-none">{t.speedOnly}</span>)}{truncated && <span className="quality quality-limit" title={t.limit}><TriangleAlert size={13} />{t.limitShort}</span>}{isUnconfined(r.quality) && <span className="quality quality-unconfined" title={t.unconfinedHint}><TriangleAlert size={13} />{t.unconfined}</span>}</span></td></tr>;

@@ -44,6 +44,7 @@ To set Tokoflux up from GitHub in one command (first install or recovery, e.g. a
 - La **correttezza** esegue i test generati dal modello in un processo Python separato (`python -I`, timeout di 10 s, ambiente minimale, cartella temporanea): ogni prova riporta quanti test passano (es. 4/4) e un esito «corretto / errato / errore». Viene salvato solo l’esito, mai il testo generato. **Attenzione:** non è una sandbox di sicurezza (vedi [Limiti della verifica di correttezza](#limiti-della-verifica-di-correttezza--correctness-check-limits)).
 - Tokoflux esegue le prove in locale tramite Ollama e salva le metriche di ogni ripetizione (velocità, tempi, quota GPU, contesto, token in cache); non conserva il testo generato e non intercetta le richieste fatte da altri programmi.
 - In **Benchmark** puoi incollare un prompt personalizzato (o ripristinare quello predefinito). Un prompt personalizzato viene misurato solo sulla velocità, senza verifica di correttezza; resta in memoria e non viene salvato nello storico.
+- Puoi anche incollare **più prompt, uno per riga** (fino a 8): vengono eseguiti in sequenza su ogni modello e nello storico ogni risultato è etichettato con il numero del prompt (0 = predefinito, 1…N = prompt personalizzato), così puoi distinguerli. Il testo dei prompt non viene mai salvato.
 - Durante una prova puoi **annullarla**: il pulsante «Esegui prova» diventa «Annulla prova» e interrompe il benchmark al termine della ripetizione in corso, conservando i risultati già salvati. Puoi avviare subito una nuova prova.
 
 **English**
@@ -59,6 +60,7 @@ To set Tokoflux up from GitHub in one command (first install or recovery, e.g. a
 - **Correctness** runs the model-generated tests in a separate Python process (`python -I`, 10 s timeout, minimal environment, temp folder): each run reports how many tests pass (e.g. 4/4) and a verdict (correct / wrong / error). Only the verdict is saved, never the generated text. **Warning:** this is not a security sandbox (see [Correctness check limits](#limiti-della-verifica-di-correttezza--correctness-check-limits)).
 - Tokoflux runs benchmarks locally through Ollama and stores each repeat's metrics (speed, timings, GPU share, context, cached tokens); it never keeps the generated text and does not intercept requests made by other programs.
 - In **Benchmark** you can paste a custom prompt (or restore the default). A custom prompt is measured on speed only, with no correctness check; it stays in memory and is not saved to history.
+- You can also paste **several prompts, one per line** (up to 8): they run in sequence on every model and each result is tagged in history with its prompt number (0 = default, 1…N = custom prompt) so you can tell them apart. Prompt text is never saved.
 
 ## Limiti della verifica di correttezza / Correctness check limits
 
