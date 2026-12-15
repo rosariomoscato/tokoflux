@@ -259,7 +259,7 @@ function App() {
     const apply = () => {
       const current = theme === "system" ? (preference.matches ? "dark" : "light") : theme;
       document.documentElement.dataset.theme = current;
-      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", current === "dark" ? "#101616" : "#f4f3ec");
+      document.querySelector('meta[name="theme-color"]')?.setAttribute("content", current === "dark" ? "#101616" : "#f3f4ee");
     };
     localStorage.setItem("tokoflux.theme", theme);
     preference.addEventListener("change", apply);
