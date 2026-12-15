@@ -173,7 +173,14 @@ def history():
         runs = []
         for id_, session, position, payload in db.execute(
                 "SELECT id, session, position, payload FROM runs ORDER BY id DESC LIMIT 100"):
-            run = json.loads(payload)
+            try:
+                run = json.loads(payload)
+            except ValueError:
+                print(f"Skipping corrupt run {id_}: invalid JSON payload", flush=True)
+                continue
+            if not isinstance(run, dict):
+                print(f"Skipping corrupt run {id_}: payload is not an object", flush=True)
+                continue
             run.update(id=id_, session=session, position=position)
             runs.append(run)
         return runs

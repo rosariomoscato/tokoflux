@@ -642,6 +642,32 @@ class HandlerEndpointTests(unittest.TestCase):
         self.assertEqual(payload, {"cleared": True})
         self.assertEqual(server.history(), [])
 
+    def test_benchmarks_returns_history_rows(self):
+        server.DB = Path(self._tmp.name) / "history.sqlite3"
+        with closing(server.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS runs "
+                       "(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            server.migrate(db)
+        server.save({"model": "m1", "total": 1.0}, "s1", 0)
+        server.save({"model": "m2", "total": 2.0}, "s2", 1)
+        status, payload = self.get_json("/api/benchmarks")
+        self.assertEqual(status, 200)
+        self.assertEqual([run["model"] for run in payload["runs"]], ["m2", "m1"])
+
+    def test_benchmarks_skips_corrupt_row(self):
+        server.DB = Path(self._tmp.name) / "history.sqlite3"
+        with closing(server.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS runs "
+                       "(id INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
+            server.migrate(db)
+        server.save({"model": "good", "total": 1.0}, "s1", 0)
+        with closing(server.connect()) as db, db:
+            db.execute("INSERT INTO runs (payload, session, position) VALUES (?, ?, ?)",
+                       ("{not valid json", "s2", 1))
+        status, payload = self.get_json("/api/benchmarks")
+        self.assertEqual(status, 200)
+        self.assertEqual([run["model"] for run in payload["runs"]], ["good"])
+
     def test_history_clear_requires_origin(self):
         status, body = self.request("POST", "/api/history/clear",
                                     headers={"Content-Type": "application/json"})
@@ -1141,6 +1167,15 @@ class PersistenceTests(unittest.TestCase):
         self.assertEqual(saved["session"], "session-1")
         self.assertEqual(saved["position"], 3)
         self.assertIsInstance(saved["id"], int)
+
+    def test_history_skips_corrupt_payload_row(self):
+        self._init()
+        server.save({"model": "m1", "total": 1.0}, "s1", 0)
+        with closing(server.connect()) as db, db:
+            db.execute("INSERT INTO runs (payload, session, position) VALUES (?, ?, ?)",
+                       ("{not valid json", "s2", 1))
+        rows = server.history()
+        self.assertEqual([row["model"] for row in rows], ["m1"])
 
     def test_migrate_adds_columns_and_is_idempotent(self):
         with closing(server.connect()) as db, db:
