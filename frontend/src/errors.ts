@@ -6,13 +6,19 @@ export type BenchErrorCode =
   | "model_missing"
   | "already_running"
   | "ollama_offline"
-  | "invalid_selection";
+  | "invalid_selection"
+  | "ollama_error"
+  | "incomplete_response"
+  | "save_failed";
 
 export type BenchMessageKey =
   | "errorModelMissing"
   | "errorAlreadyRunning"
   | "errorOllamaOffline"
   | "errorInvalidSelection"
+  | "errorOllamaError"
+  | "errorIncompleteResponse"
+  | "errorSaveFailed"
   | "error";
 
 const KNOWN_CODES: readonly string[] = [
@@ -20,6 +26,9 @@ const KNOWN_CODES: readonly string[] = [
   "already_running",
   "ollama_offline",
   "invalid_selection",
+  "ollama_error",
+  "incomplete_response",
+  "save_failed",
 ];
 
 // Returns the code when it is one the server distinguishes, else null.
@@ -37,6 +46,9 @@ export function benchErrorMessageKey(code: string | null | undefined): BenchMess
     case "already_running": return "errorAlreadyRunning";
     case "ollama_offline": return "errorOllamaOffline";
     case "invalid_selection": return "errorInvalidSelection";
+    case "ollama_error": return "errorOllamaError";
+    case "incomplete_response": return "errorIncompleteResponse";
+    case "save_failed": return "errorSaveFailed";
     default: return "error";
   }
 }
