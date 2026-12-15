@@ -1,6 +1,7 @@
 """Tests for the Tokoflux server (stdlib unittest, no external dependencies)."""
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -1063,6 +1064,117 @@ class CancelTests(unittest.TestCase):
         self.assertEqual(self.saved, [])
         self.assertEqual(calls, [])
         self.assertEqual(server.JOB["status"], "cancelled")
+
+
+class BenchmarkFailureTests(unittest.TestCase):
+    """#70: a mid-run failure must record a specific, stable reason in JOB["error"]
+    instead of the generic "benchmark_failed" the user cannot act on."""
+
+    def setUp(self):
+        self._save = server.save
+        self._ollama_json = server.ollama_json
+        self._upstream = server.upstream
+        self._sandbox = server.run_tests_sandboxed
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def tearDown(self):
+        server.save = self._save
+        server.ollama_json = self._ollama_json
+        server.upstream = self._upstream
+        server.run_tests_sandboxed = self._sandbox
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def _final(self):
+        return {
+            "done": True,
+            "done_reason": "stop",
+            "load_duration": 500_000_000,
+            "prompt_eval_count": 120,
+            "prompt_eval_duration": 300_000_000,
+            "eval_count": 300,
+            "eval_duration": 6_000_000_000,
+            "prompt_eval_cached_count": 0,
+        }
+
+    def _patch_stream(self, stream_lines, ps_models=True):
+        """Patch save/sandbox/ollama_json/upstream so the timed run streams the
+        given lines (each a JSON packet)."""
+        final = self._final()
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            if path == "/api/ps":
+                return {"models": [{"name": "m1", "size": 100, "size_vram": 100,
+                                    "context_length": 8192}]}
+            return {}
+
+        class Response:
+            def __init__(self, lines):
+                self._lines = lines
+
+            def __enter__(self):
+                return iter(self._lines)
+
+            def __exit__(self, *exc):
+                return False
+
+        server.save = lambda run, session, position: None
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: Response(stream_lines)
+        return final
+
+    def test_save_failure_records_save_failed(self):
+        self._patch_stream([json.dumps({"response": "x"}).encode(),
+                            json.dumps(self._final()).encode()])
+        server.save = lambda run, session, position: (_ for _ in ()).throw(
+            sqlite3.Error("database is locked"))
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "save_failed")
+
+    def test_incomplete_response_records_incomplete_response(self):
+        # No `done` packet: the streaming response ends without a final packet.
+        self._patch_stream([json.dumps({"response": "x"}).encode()])
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "incomplete_response")
+
+    def test_ollama_connection_error_records_ollama_error(self):
+        self._patch_stream([])
+
+        def failing_upstream(path, data=None, timeout=5):
+            raise OSError("connection reset by Ollama mid-run")
+
+        server.upstream = failing_upstream
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "ollama_error")
+
+    def test_unknown_exception_still_records_benchmark_failed(self):
+        self._patch_stream([])
+
+        def failing_upstream(path, data=None, timeout=5):
+            raise RuntimeError("something unexpected")
+
+        server.upstream = failing_upstream
+        server.benchmark(["m1"], "warm", "sess", 8192, repeats=1)
+        self.assertEqual(server.JOB["status"], "error")
+        self.assertEqual(server.JOB["error"], "benchmark_failed")
+
+    def test_bench_error_code_mapping(self):
+        self.assertEqual(server.bench_error_code(sqlite3.Error("locked")), "save_failed")
+        self.assertEqual(
+            server.bench_error_code(json.JSONDecodeError("bad", "x", 0)),
+            "incomplete_response")
+        self.assertEqual(
+            server.bench_error_code(ValueError("Incomplete Ollama response")),
+            "incomplete_response")
+        self.assertEqual(server.bench_error_code(ValueError("model not found")),
+                         "ollama_error")
+        self.assertEqual(server.bench_error_code(OSError("reset")), "ollama_error")
+        self.assertEqual(server.bench_error_code(RuntimeError("unexpected")),
+                         "benchmark_failed")
 
 
 if __name__ == "__main__":
