@@ -34,6 +34,7 @@ const strings = {
     errorOllamaError: "Ollama ha smesso di rispondere durante la prova. Controlla che sia attivo e riprova.",
     errorIncompleteResponse: "La risposta del modello è risultata incompleta. Riprova.",
     errorSaveFailed: "Impossibile salvare i risultati. Controlla lo spazio su disco e riprova.",
+    errorInvalidPrompt: "Il prompt è troppo lungo (massimo 20.000 caratteri). Accorcialo e riprova.",
     history: "Storico", empty: "Esegui la prima prova per vedere i risultati.", trend: "Andamento generazione",
     comparison: "Confronto", date: "Data", model: "Modello", load: "Tempo di caricamento", cached: "Token del prompt in cache",
     tokens: "token", units: "tok/s", failed: "Impossibile leggere i dati del Monitor.",
@@ -112,6 +113,7 @@ const strings = {
     errorOllamaError: "Ollama stopped responding during the benchmark. Check that it is running and try again.",
     errorIncompleteResponse: "The model's response was incomplete. Try again.",
     errorSaveFailed: "Could not save the results. Check the disk space and try again.",
+    errorInvalidPrompt: "The prompt is too long (max 20,000 characters). Shorten it and try again.",
     history: "History", empty: "Run a benchmark to see results here.", trend: "Generation trend",
     comparison: "Comparison", date: "Date", model: "Model", load: "Load time", cached: "Cached prompt tokens",
     tokens: "tokens", units: "tok/s", failed: "Could not read monitor data.",
@@ -573,6 +575,7 @@ function App() {
           {promptOpen && <div className="prompt-body">
             <p className="prompt-note">{t.promptLangNote}</p>
             <textarea value={prompt} disabled={busy} rows={6} spellCheck={false} aria-label={t.exactPrompt}
+              maxLength={20000}
               onChange={e => setPrompt(e.target.value)} />
             <p className="prompt-note">{t.customPromptNote}</p>
             <div className="prompt-actions">

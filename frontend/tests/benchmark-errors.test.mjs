@@ -75,6 +75,7 @@ test("each specific benchmark error code has a bilingual message", () => {
     "errorOllamaError",
     "errorIncompleteResponse",
     "errorSaveFailed",
+    "errorInvalidPrompt",
   ]) {
     assert.ok(src.includes(`${key}:`), `message key ${key} must exist in main.tsx`);
   }
@@ -88,6 +89,7 @@ test("benchErrorCode recognizes only the server's specific codes", () => {
   assert.equal(benchErrorCode("ollama_error"), "ollama_error");
   assert.equal(benchErrorCode("incomplete_response"), "incomplete_response");
   assert.equal(benchErrorCode("save_failed"), "save_failed");
+  assert.equal(benchErrorCode("invalid_prompt"), "invalid_prompt");
   assert.equal(benchErrorCode("benchmark_failed"), null);
   assert.equal(benchErrorCode("unknown"), null);
   assert.equal(benchErrorCode(null), null);
@@ -101,6 +103,7 @@ test("benchErrorMessageKey maps each code to a distinct message, else the generi
   assert.equal(benchErrorMessageKey("ollama_error"), "errorOllamaError");
   assert.equal(benchErrorMessageKey("incomplete_response"), "errorIncompleteResponse");
   assert.equal(benchErrorMessageKey("save_failed"), "errorSaveFailed");
+  assert.equal(benchErrorMessageKey("invalid_prompt"), "errorInvalidPrompt");
   assert.equal(benchErrorMessageKey("benchmark_failed"), "error");
   assert.equal(benchErrorMessageKey("Failed to fetch"), "error");
   assert.equal(benchErrorMessageKey(null), "error");
