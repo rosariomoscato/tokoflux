@@ -1,0 +1,11 @@
+.Benchmark error: Incomplete Ollama response
+.Benchmark error: connection reset by Ollama mid-run
+.Benchmark error: database is locked
+.Benchmark error: something unexpected
+......................Skipping corrupt run 2: invalid JSON payload
+..................Skipping corrupt run 2: invalid JSON payload
+...........................................................
+----------------------------------------------------------------------
+Ran 103 tests in 4.196s
+
+OK
