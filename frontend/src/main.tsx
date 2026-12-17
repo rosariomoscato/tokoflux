@@ -7,6 +7,7 @@ import { correctnessOf, correctnessOfQuality, isTruncated, isUnconfined, type Co
 import { computeWinner, extent, summarize, type MetricKey } from "./stats";
 import { benchErrorMessageKey } from "./errors";
 import { resolveSelection } from "./selection";
+import { latestSessionGroup } from "./grouping";
 import { FALLBACK_CONFIG, repeatOptions, type ServerConfig } from "./config";
 import "./style.css";
 
@@ -317,11 +318,7 @@ function App() {
   const combinedGiB = hasSizes ? (sizeA + sizeB) / 2 ** 30 : 0;
 
   const runs = bench.runs;
-  const firstSession = runs.find(run => run.session);
-  const latestSession = firstSession
-    ? runs.filter(run => run.session === firstSession.session).sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
-    : runs[0] ? [runs[0]] : [];
-  const lastModels = [...new Set(latestSession.map(run => run.model))];
+  const { runs: latestSession, models: lastModels } = latestSessionGroup(runs);
   const latestMode = latestSession[0]?.mode;
   const selectedLatest = lastModels.includes(latestModel) ? latestModel : lastModels[0] ?? "";
   const selectedGroup = latestSession.filter(run => run.model === selectedLatest);
