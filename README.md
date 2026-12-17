@@ -61,6 +61,7 @@ To set Tokoflux up from GitHub in one command (first install or recovery, e.g. a
 - Tokoflux runs benchmarks locally through Ollama and stores each repeat's metrics (speed, timings, GPU share, context, cached tokens); it never keeps the generated text and does not intercept requests made by other programs.
 - In **Benchmark** you can paste a custom prompt (or restore the default). A custom prompt is measured on speed only, with no correctness check; it stays in memory and is not saved to history.
 - You can also paste **several prompts, one per line** (up to 8): they run in sequence on every model and each result is tagged in history with its prompt number (0 = default, 1…N = custom prompt) so you can tell them apart. Prompt text is never saved.
+- While a benchmark runs you can **cancel it**: the **Run benchmark** button becomes **Cancel run** and stops the benchmark at the end of the current repeat, keeping the results already saved. You can start a new run right away.
 
 ## Limiti della verifica di correttezza / Correctness check limits
 
