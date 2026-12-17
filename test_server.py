@@ -302,6 +302,153 @@ class ValidatePromptTests(unittest.TestCase):
             server.validate_prompt("x" * (server.MAX_PROMPT_LENGTH + 1))
 
 
+class PromptSuiteValidationTests(unittest.TestCase):
+    """#85: `prompts` is an additive, optional list field; each entry is validated
+    exactly like the single `prompt`, and the list is capped at MAX_PROMPTS."""
+
+    def test_validate_prompts_accepts_a_list(self):
+        self.assertEqual(server.validate_prompts(["a", "b"]), ["a", "b"])
+
+    def test_parse_selection_accepts_prompts_list(self):
+        sel = server.parse_selection({"models": ["m1"], "mode": "warm", "prompts": ["a", "b"]})
+        self.assertEqual(sel["prompts"], ["a", "b"])
+        self.assertIsNone(sel["prompt"])
+
+    def test_parse_selection_single_prompt_path_unchanged(self):
+        sel = server.parse_selection({"models": ["m1"], "mode": "warm", "prompt": "custom"})
+        self.assertEqual(sel["prompt"], "custom")
+        self.assertIsNone(sel["prompts"])
+
+    def test_rejects_empty_prompts_list(self):
+        with self.assertRaises(ValueError):
+            server.parse_selection({"models": ["m1"], "mode": "warm", "prompts": []})
+
+    def test_rejects_non_string_entry(self):
+        with self.assertRaises(ValueError):
+            server.parse_selection({"models": ["m1"], "mode": "warm", "prompts": ["ok", 123]})
+
+    def test_rejects_blank_entry(self):
+        with self.assertRaises(ValueError):
+            server.parse_selection({"models": ["m1"], "mode": "warm", "prompts": ["ok", "   "]})
+
+    def test_rejects_oversized_entry(self):
+        with self.assertRaises(ValueError):
+            server.parse_selection({"models": ["m1"], "mode": "warm",
+                                    "prompts": ["x" * (server.MAX_PROMPT_LENGTH + 1)]})
+
+    def test_rejects_too_many_prompts(self):
+        with self.assertRaises(ValueError):
+            server.parse_selection({"models": ["m1"], "mode": "warm",
+                                    "prompts": ["p"] * (server.MAX_PROMPTS + 1)})
+
+    def test_rejects_non_list_prompts(self):
+        with self.assertRaises(ValueError):
+            server.parse_selection({"models": ["m1"], "mode": "warm", "prompts": "not a list"})
+
+    def test_max_prompts_bound_tracks_constant(self):
+        with mock.patch.object(server, "MAX_PROMPTS", 2):
+            server.parse_selection({"models": ["m1"], "mode": "warm", "prompts": ["a", "b"]})
+            with self.assertRaises(ValueError):
+                server.parse_selection({"models": ["m1"], "mode": "warm", "prompts": ["a", "b", "c"]})
+
+
+class PromptSuiteBenchmarkTests(unittest.TestCase):
+    """#85: benchmark() iterates models × prompts × repeats and tags every saved
+    run with a short `prompt_id` (0 = built-in default, 1..N = Nth custom prompt),
+    never the prompt text."""
+
+    def setUp(self):
+        self._save = server.save
+        self._ollama_json = server.ollama_json
+        self._upstream = server.upstream
+        self._sandbox = server.run_tests_sandboxed
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+        self.saved = []
+        self.sandbox_calls = []
+
+    def tearDown(self):
+        server.save = self._save
+        server.ollama_json = self._ollama_json
+        server.upstream = self._upstream
+        server.run_tests_sandboxed = self._sandbox
+        server.JOB.update(status="idle", model=None, error=None, cancelled=False)
+
+    def _patch(self):
+        final = {
+            "done": True,
+            "done_reason": "stop",
+            "load_duration": 500_000_000,
+            "prompt_eval_count": 120,
+            "prompt_eval_duration": 300_000_000,
+            "eval_count": 300,
+            "eval_duration": 6_000_000_000,
+            "prompt_eval_cached_count": 0,
+        }
+        server.save = lambda run, session, position: self.saved.append(run)
+        server.run_tests_sandboxed = lambda code, timeout=server.SANDBOX_TIMEOUT: (
+            self.sandbox_calls.append(code)
+            or {"correct": True, "passed": 4, "total": 4, "quality_error": None})
+
+        def fake_ollama_json(path, data=None, timeout=5):
+            return {"models": []} if path == "/api/ps" else {}
+
+        class Response:
+            def __enter__(self):
+                return iter([json.dumps({"response": "x"}).encode(),
+                             json.dumps(final).encode()])
+            def __exit__(self, *exc):
+                return False
+
+        server.ollama_json = fake_ollama_json
+        server.upstream = lambda path, data=None, timeout=5: Response()
+
+    def test_suite_runs_each_prompt_against_each_model(self):
+        self._patch()
+        server.benchmark(["m1", "m2"], "warm", "session-1", 8192, repeats=2,
+                         prompts=["first prompt", "second prompt"])
+        self.assertEqual(len(self.saved), 8)
+        self.assertEqual([run["model"] for run in self.saved],
+                         ["m1", "m1", "m1", "m1", "m2", "m2", "m2", "m2"])
+        self.assertEqual([run["prompt_id"] for run in self.saved],
+                         [1, 1, 2, 2, 1, 1, 2, 2])
+
+    def test_suite_prompts_are_speed_only(self):
+        self._patch()
+        server.benchmark(["m1"], "warm", "session-2", 8192, repeats=2,
+                         prompts=["p1", "p2"])
+        self.assertEqual(self.sandbox_calls, [], "no correctness check for custom prompts")
+        for run in self.saved:
+            self.assertIsNone(run["quality"])
+
+    def test_suite_never_persists_prompt_text(self):
+        self._patch()
+        server.benchmark(["m1"], "warm", "session-3", 8192, repeats=1,
+                         prompts=["SECRET-PROMPT-ONE", "SECRET-PROMPT-TWO"])
+        blob = json.dumps(self.saved)
+        self.assertNotIn("SECRET-PROMPT-ONE", blob)
+        self.assertNotIn("SECRET-PROMPT-TWO", blob)
+        for run in self.saved:
+            self.assertNotIn("prompt_text", run)
+
+    def test_default_prompt_keeps_correctness_and_id_zero(self):
+        self._patch()
+        server.benchmark(["m1"], "warm", "session-4", 8192, repeats=1,
+                         prompt=server.DEFAULT_PROMPT)
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(self.saved[0]["prompt_id"], 0)
+        self.assertEqual(len(self.sandbox_calls), 1)
+        self.assertIsNotNone(self.saved[0]["quality"])
+
+    def test_single_custom_prompt_is_id_one_and_speed_only(self):
+        self._patch()
+        server.benchmark(["m1"], "warm", "session-5", 8192, repeats=1,
+                         prompt="custom prompt")
+        self.assertEqual(len(self.saved), 1)
+        self.assertEqual(self.saved[0]["prompt_id"], 1)
+        self.assertEqual(self.sandbox_calls, [], "no correctness check for a custom prompt")
+        self.assertIsNone(self.saved[0]["quality"])
+
+
 class PromptApiTests(unittest.TestCase):
     """End-to-end tests against a real ThreadingHTTPServer on 127.0.0.1."""
 
@@ -456,6 +603,52 @@ class PromptApiTests(unittest.TestCase):
         finally:
             server.benchmark, server.installed_models = original_benchmark, original_installed
 
+    def test_benchmarks_passes_prompts_to_benchmark(self):
+        captured = []
+        done = threading.Event()
+
+        def fake_benchmark(models, mode, session, context, repeats=1, prompt=server.PROMPT, prompts=None):
+            captured.append(prompts)
+            with server.LOCK:
+                server.JOB.update(status="complete", model=None)
+            done.set()
+
+        original_benchmark, original_installed = server.benchmark, server.installed_models
+        server.benchmark, server.installed_models = fake_benchmark, lambda: ["m"]
+        try:
+            status, _ = self.post("/api/benchmarks", {"models": ["m"], "mode": "warm", "prompts": ["p1", "p2"]})
+            self.assertEqual(status, 202)
+            self.assertTrue(done.wait(timeout=2), "benchmark thread did not run")
+            self.assertEqual(captured, [["p1", "p2"]])
+        finally:
+            server.benchmark, server.installed_models = original_benchmark, original_installed
+
+    def test_benchmarks_rejects_empty_prompts_list(self):
+        status, payload = self.post("/api/benchmarks", {"models": ["m"], "mode": "warm", "prompts": []})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_selection")
+
+    def test_benchmarks_rejects_non_string_prompt_entry(self):
+        status, payload = self.post("/api/benchmarks", {"models": ["m"], "mode": "warm", "prompts": ["ok", 123]})
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_selection")
+
+    def test_benchmarks_rejects_oversized_prompt_entry(self):
+        status, payload = self.post("/api/benchmarks", {
+            "models": ["m"], "mode": "warm",
+            "prompts": ["x" * (server.MAX_PROMPT_LENGTH + 1)],
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_selection")
+
+    def test_benchmarks_rejects_too_many_prompts(self):
+        status, payload = self.post("/api/benchmarks", {
+            "models": ["m"], "mode": "warm",
+            "prompts": ["p"] * (server.MAX_PROMPTS + 1),
+        })
+        self.assertEqual(status, 400)
+        self.assertEqual(payload["error"], "invalid_selection")
+
     def test_cancel_endpoint_sets_flag(self):
         status, payload = self.post("/api/benchmarks/cancel", {})
         self.assertEqual(status, 200)
@@ -522,6 +715,7 @@ class ConfigApiTests(unittest.TestCase):
             "repeat_min": server.MIN_REPEATS,
             "repeat_max": server.MAX_REPEATS,
             "default_repeats": server.DEFAULT_REPEATS,
+            "prompt_max": server.MAX_PROMPTS,
         })
 
     def test_config_reads_module_constants_not_literals(self):

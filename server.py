@@ -29,6 +29,13 @@ DEFAULT_PROMPT = ("Write a Python function that merges closed overlapping interv
                   "intervals, touching endpoints, and separate intervals. Return code only.")
 PROMPT = DEFAULT_PROMPT
 MAX_PROMPT_LENGTH = 20000
+MAX_PROMPTS = 8
+# Upper bound on a /api/benchmarks request body: up to MAX_PROMPTS prompts, each at
+# most MAX_PROMPT_LENGTH characters. The 4x covers the worst case of a character
+# that is 4-byte UTF-8 (and the JSON overhead of the surrounding fields); the real
+# per-prompt length limits are enforced by validate_prompt/validate_prompts after
+# the body is decoded. The /api/prompt endpoint keeps its single-prompt bound.
+MAX_BODY_LENGTH = MAX_PROMPTS * MAX_PROMPT_LENGTH * 4 + 4096
 CONTEXT = 8192
 MAX_TOKENS = 2048
 ALLOWED_CONTEXTS = (2048, 4096, 8192, 16384, 32768)
@@ -131,6 +138,22 @@ def validate_prompt(value):
     if len(value) > MAX_PROMPT_LENGTH:
         raise ValueError("prompt too long")
     return value
+
+
+def validate_prompts(values):
+    """Return `values` if it is a valid prompt suite, otherwise raise ValueError.
+
+    A suite is a non-empty list of at most MAX_PROMPTS prompts, each validated
+    exactly like the single `prompt` field (non-empty string, length-capped at
+    MAX_PROMPT_LENGTH). The prompt text itself is never persisted.
+    """
+    if not isinstance(values, list) or not values:
+        raise ValueError("prompts must be a non-empty list")
+    if len(values) > MAX_PROMPTS:
+        raise ValueError("too many prompts")
+    for value in values:
+        validate_prompt(value)
+    return values
 
 
 def upstream(path, data=None, timeout=5):
@@ -431,20 +454,31 @@ def config():
         "repeat_min": MIN_REPEATS,
         "repeat_max": MAX_REPEATS,
         "default_repeats": DEFAULT_REPEATS,
+        "prompt_max": MAX_PROMPTS,
     }
 
 
 def parse_selection(data):
     """Validate a benchmark request body and return a normalized selection.
 
-    Raises ValueError on any invalid field; the HTTP handler maps it to a 400.
+    Accepts an optional `prompts` list (a suite of custom prompts, each validated
+    exactly like the single `prompt` field) in addition to the existing single
+    `prompt` field. When `prompts` is present it wins and the single `prompt` is
+    None; otherwise the single `prompt` (or the in-memory default) is used, keeping
+    the public contract stable. Raises ValueError on any invalid field; the HTTP
+    handler maps it to a 400.
     """
     models = data["models"]
     mode = data["mode"]
     context = data.get("context", CONTEXT)
     repeats = data.get("repeats", DEFAULT_REPEATS)
-    prompt = data.get("prompt")
-    prompt = validate_prompt(prompt) if prompt is not None else PROMPT
+    prompts = data.get("prompts")
+    if prompts is not None:
+        prompts = validate_prompts(prompts)
+        prompt = None
+    else:
+        prompt = data.get("prompt")
+        prompt = validate_prompt(prompt) if prompt is not None else PROMPT
     if (not isinstance(models, list) or not 1 <= len(models) <= 2
             or any(not isinstance(model, str) or not model for model in models)
             or len(set(models)) != len(models) or mode not in ("warm", "cold")
@@ -452,7 +486,8 @@ def parse_selection(data):
             or not isinstance(repeats, int) or isinstance(repeats, bool)
             or not MIN_REPEATS <= repeats <= MAX_REPEATS):
         raise ValueError()
-    return {"models": models, "mode": mode, "context": context, "repeats": repeats, "prompt": prompt}
+    return {"models": models, "mode": mode, "context": context, "repeats": repeats,
+            "prompt": prompt, "prompts": prompts}
 
 
 def bench_error_code(error):
@@ -478,7 +513,15 @@ def bench_error_code(error):
     return "benchmark_failed"
 
 
-def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
+def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT, prompts=None):
+    # A single prompt (the existing path) or a suite of custom prompts. Each item
+    # is a (prompt_id, text) pair: 0 is the built-in default prompt (correctness
+    # applies), 1..N are the Nth custom prompt (speed-only). The prompt text is
+    # only ever sent to Ollama; only the integer id is persisted on each run.
+    if prompts is None:
+        items = [(0 if prompt == DEFAULT_PROMPT else 1, prompt)]
+    else:
+        items = [(index, text) for index, text in enumerate(prompts, start=1)]
     options = {"num_ctx": context, "num_predict": MAX_TOKENS, "temperature": 0}
     position = 0
     try:
@@ -494,84 +537,88 @@ def benchmark(models, mode, session, context, repeats=1, prompt=PROMPT):
             load_request = {**request, "options": {**options, "num_predict": 0}}
             ollama_json("/api/generate", {**load_request,
                                           "keep_alive": 0 if mode == "cold" else "5m"}, 120)
-            runs = []
-            generated = ""
-            truncated = False
-            for _ in range(repeats):
+            for prompt_id, text in items:
                 if JOB.get("cancelled"):
                     break
-                start, first, final = perf_counter(), None, None
-                parts = []
-                request.update(prompt=prompt, stream=True, keep_alive="5m")
-                with upstream("/api/generate", request, 300) as response:
-                    for line in response:
-                        packet = json.loads(line)
-                        if packet.get("error"):
-                            raise ValueError(packet["error"])
-                        if packet.get("response"):
-                            parts.append(packet["response"])
-                        if first is None and (packet.get("response") or packet.get("thinking")):
-                            first = round(perf_counter() - start, 3)
-                        if packet.get("done"):
-                            final = packet
-                            break
-                if final is None:
-                    raise ValueError("Incomplete Ollama response")
-                # `total` measures only the model's response: it is captured the
-                # moment streaming ends (the `done` packet), before the
-                # correctness sandbox runs (up to SANDBOX_TIMEOUT), so sandbox
-                # time is excluded from the speed metric (#13).
-                elapsed = round(perf_counter() - start, 3)
-                if not generated:
-                    generated = "".join(parts)
-                    # `generated` is the text of the first repeat; its `done_reason`
-                    # decides whether that text was cut off by the output limit.
-                    truncated = final.get("done_reason") == "length"
-                try:
-                    active = next((item for item in ollama_json("/api/ps")["models"]
-                                   if item["name"] == model), {})
-                except (OSError, ValueError, KeyError):
-                    active = {}
-                size, vram = active.get("size"), active.get("size_vram")
-                prompt_tokens = final.get("prompt_eval_count")
-                cached = final.get("prompt_eval_cached_count")
-                # Ollama versions exposing a separate cache counter report newly evaluated
-                # tokens in prompt_eval_count. Legacy versions expose only that count.
-                runs.append({
-                    "date": datetime.now(timezone.utc).isoformat(), "model": model,
-                    "mode": mode, "first": first, "total": elapsed,
-                    "load": round(final["load_duration"] / 1e9, 3) if "load_duration" in final else None,
-                    "prompt": rate(prompt_tokens, final.get("prompt_eval_duration")),
-                    "decode": rate(final.get("eval_count"), final.get("eval_duration")),
-                    "cached": cached, "gpu": round(100 * vram / size) if size and vram is not None else None,
-                    "context": active.get("context_length"), "tokens": final.get("eval_count"),
-                    "stop": final.get("done_reason"),
-                })
-                # Cold mode: unload the model after the timed run (and after the
-                # /api/ps read that needs it resident) so the next repeat — and the
-                # next model — starts from a genuine cold state (#40). The warm
-                # preload keep_alive "5m" already leaves it resident, so warm mode
-                # is unaffected.
-                if mode == "cold":
-                    ollama_json("/api/generate", {**load_request, "keep_alive": 0}, 120)
-            # Correctness applies only to the built-in coding prompt (custom prompts
-            # are speed-only). The generated text is effectively identical across
-            # repeats (temperature 0, same prompt and context), so it is checked once
-            # per model (#18) and the same result is recorded on every repeat's run.
-            # The generated text is executed in a child process with limited isolation
-            # (not a security sandbox); only the pass/total result is persisted, never
-            # the text.
-            # A length-truncated answer is inconclusive, not a correctness failure:
-            # skip the sandbox and record no quality verdict so the UI shows only the
-            # "limit reached" warning (#31).
-            # `runs` guards the case where the benchmark was cancelled before the
-            # first repeat finished: there is no generated text to check.
-            quality = (run_tests_sandboxed(generated)
-                       if (prompt == DEFAULT_PROMPT and not truncated and runs) else None)
-            for run in runs:
-                run["quality"] = quality
-                save(run, session, position)
-                position += 1
+                runs = []
+                generated = ""
+                truncated = False
+                for _ in range(repeats):
+                    if JOB.get("cancelled"):
+                        break
+                    start, first, final = perf_counter(), None, None
+                    parts = []
+                    request.update(prompt=text, stream=True, keep_alive="5m")
+                    with upstream("/api/generate", request, 300) as response:
+                        for line in response:
+                            packet = json.loads(line)
+                            if packet.get("error"):
+                                raise ValueError(packet["error"])
+                            if packet.get("response"):
+                                parts.append(packet["response"])
+                            if first is None and (packet.get("response") or packet.get("thinking")):
+                                first = round(perf_counter() - start, 3)
+                            if packet.get("done"):
+                                final = packet
+                                break
+                    if final is None:
+                        raise ValueError("Incomplete Ollama response")
+                    # `total` measures only the model's response: it is captured the
+                    # moment streaming ends (the `done` packet), before the
+                    # correctness sandbox runs (up to SANDBOX_TIMEOUT), so sandbox
+                    # time is excluded from the speed metric (#13).
+                    elapsed = round(perf_counter() - start, 3)
+                    if not generated:
+                        generated = "".join(parts)
+                        # `generated` is the text of the first repeat; its `done_reason`
+                        # decides whether that text was cut off by the output limit.
+                        truncated = final.get("done_reason") == "length"
+                    try:
+                        active = next((item for item in ollama_json("/api/ps")["models"]
+                                       if item["name"] == model), {})
+                    except (OSError, ValueError, KeyError):
+                        active = {}
+                    size, vram = active.get("size"), active.get("size_vram")
+                    prompt_tokens = final.get("prompt_eval_count")
+                    cached = final.get("prompt_eval_cached_count")
+                    # Ollama versions exposing a separate cache counter report newly evaluated
+                    # tokens in prompt_eval_count. Legacy versions expose only that count.
+                    runs.append({
+                        "date": datetime.now(timezone.utc).isoformat(), "model": model,
+                        "mode": mode, "first": first, "total": elapsed,
+                        "load": round(final["load_duration"] / 1e9, 3) if "load_duration" in final else None,
+                        "prompt": rate(prompt_tokens, final.get("prompt_eval_duration")),
+                        "decode": rate(final.get("eval_count"), final.get("eval_duration")),
+                        "cached": cached, "gpu": round(100 * vram / size) if size and vram is not None else None,
+                        "context": active.get("context_length"), "tokens": final.get("eval_count"),
+                        "stop": final.get("done_reason"), "prompt_id": prompt_id,
+                    })
+                    # Cold mode: unload the model after the timed run (and after the
+                    # /api/ps read that needs it resident) so the next repeat — and the
+                    # next model — starts from a genuine cold state (#40). The warm
+                    # preload keep_alive "5m" already leaves it resident, so warm mode
+                    # is unaffected.
+                    if mode == "cold":
+                        ollama_json("/api/generate", {**load_request, "keep_alive": 0}, 120)
+                # Correctness applies only to the built-in coding prompt (prompt_id 0);
+                # custom prompts are speed-only. The generated text is effectively
+                # identical across repeats (temperature 0, same prompt and context), so
+                # it is checked once per model per prompt (#18) and the same result is
+                # recorded on every repeat's run.
+                # The generated text is executed in a child process with limited isolation
+                # (not a security sandbox); only the pass/total result is persisted, never
+                # the text.
+                # A length-truncated answer is inconclusive, not a correctness failure:
+                # skip the sandbox and record no quality verdict so the UI shows only the
+                # "limit reached" warning (#31).
+                # `runs` guards the case where the benchmark was cancelled before the
+                # first repeat finished: there is no generated text to check.
+                quality = (run_tests_sandboxed(generated)
+                           if (prompt_id == 0 and not truncated and runs) else None)
+                for run in runs:
+                    run["quality"] = quality
+                    save(run, session, position)
+                    position += 1
         with LOCK:
             if JOB.get("cancelled"):
                 JOB.update(status="cancelled", model=None)
@@ -669,15 +716,14 @@ class Handler(SimpleHTTPRequestHandler):
             return self.json({"error": "invalid_origin"}, 403)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_PROMPT_LENGTH + 4096:
+            if not 0 < length <= MAX_BODY_LENGTH:
                 raise ValueError()
             data = json.loads(self.rfile.read(length))
             selection = parse_selection(data)
         except (ValueError, KeyError, TypeError):
             return self.json({"error": "invalid_selection"}, 400)
-        models, mode, context, repeats, prompt = (selection["models"], selection["mode"],
-                                                  selection["context"], selection["repeats"],
-                                                  selection["prompt"])
+        models, mode, context, repeats = (selection["models"], selection["mode"],
+                                          selection["context"], selection["repeats"])
         with LOCK:
             if JOB["status"] == "running":
                 return self.json({"error": "already_running"}, 409)
@@ -688,7 +734,12 @@ class Handler(SimpleHTTPRequestHandler):
             if not set(models) <= installed:
                 return self.json({"error": "model_missing"}, 400)
             JOB.update(status="running", model=models[0], error=None, cancelled=False)
-            Thread(target=benchmark, args=(models, mode, str(uuid.uuid4()), context, repeats, prompt), daemon=True).start()
+            if selection["prompts"] is not None:
+                Thread(target=benchmark, args=(models, mode, str(uuid.uuid4()), context, repeats),
+                       kwargs={"prompts": selection["prompts"]}, daemon=True).start()
+            else:
+                Thread(target=benchmark, args=(models, mode, str(uuid.uuid4()), context, repeats,
+                                               selection["prompt"]), daemon=True).start()
         return self.json({"accepted": True}, 202)
 
     def log_message(self, fmt, *args):

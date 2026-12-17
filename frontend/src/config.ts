@@ -3,14 +3,15 @@
 // test runner (type stripping) can load them, like selection.ts and correctness.ts.
 
 // The shape of GET /api/config. The server is the single source of truth for
-// what a benchmark accepts: the allowed context sizes, the repeats bounds and
-// their defaults.
+// what a benchmark accepts: the allowed context sizes, the repeats bounds, the
+// prompt-suite cap and their defaults.
 export type ServerConfig = {
   contexts: number[];
   default_context: number;
   repeat_min: number;
   repeat_max: number;
   default_repeats: number;
+  prompt_max: number;
 };
 
 // Fallback used only until the server's /api/config responds (or if it never
@@ -22,6 +23,7 @@ export const FALLBACK_CONFIG: ServerConfig = {
   repeat_min: 1,
   repeat_max: 5,
   default_repeats: 3,
+  prompt_max: 8,
 };
 
 // The repeats selector's options are the integer range [repeat_min, repeat_max],
